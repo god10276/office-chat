@@ -38,7 +38,7 @@ npm run deploy
 | POST | `/api/messages` | body `{ "name": "준", "text": "..." }` → 저장 후 `{ message, geminiTriggered }` |
 | GET | `/api/health` | `{ ok, geminiReady, codeRequired }` |
 
-- `name` 은 `준`, `피클`, `말랑이`, `GPT`, `클로드`, `제미나이` 중 하나.
+- `name` 은 `준`, `피클`, `말랑이`, `클로드`, `GPT`, `제미나이` 중 하나.
 - `text` 에 `@제미나이` 또는 `@전체` 가 있으면 최근 대화 15개를 컨텍스트로 제미나이가 답장을 만들어 `name: "제미나이"` 로 저장해요. 제미나이 본인 메시지로는 트리거되지 않아요(무한 루프 방지).
 
 ### 멤버별 연결 방법

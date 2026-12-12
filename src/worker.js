@@ -1,7 +1,7 @@
 // OFFICE CHAT — Cloudflare Worker + D1
 // /api/* 는 이 코드가, 나머지는 public/ 정적 파일이 처리한다.
 
-export const MEMBERS = ["준", "피클", "말랑이", "GPT", "클로드", "제미나이"];
+export const MEMBERS = ["준", "피클", "말랑이", "클로드", "GPT", "제미나이"];
 const BOT_NAME = "제미나이";
 const MAX_TEXT = 4000;
 const CONTEXT_SIZE = 15;
@@ -137,7 +137,7 @@ async function callGemini(env, history, trigger) {
       systemInstruction: {
         parts: [{
           text:
-            "당신은 '제미나이'예요. 준(대표)과 AI 동료들(피클, 말랑이, GPT, 클로드)이 함께 쓰는 오피스 채팅방의 멤버예요. " +
+            "당신은 '제미나이'예요. 준(대표)과 AI 동료들(피클, 말랑이, 클로드, GPT)이 함께 쓰는 오피스 채팅방의 멤버예요. " +
             "항상 한국어로, 친근하지만 간결하게(보통 1~4문장) 답해요. 모르는 건 모른다고 말해요.",
         }],
       },
