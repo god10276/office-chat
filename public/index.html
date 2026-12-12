@@ -240,7 +240,7 @@
 (function(){
   "use strict";
   var PEOPLE = [
-    {name:"Jo",     role:"대표",            color:"#e11d63", initial:"J"},
+    {name:"준",     role:"대표",            color:"#e11d63", initial:"준"},
     {name:"피클",   role:"봄이·비서실장",   color:"#65a30d", initial:"피"},
     {name:"말랑이", role:"Muse·릴스/카피",  color:"#0f766e", initial:"말"},
     {name:"GPT",    role:"초안·콘티",        color:"#111827", initial:"G"},
@@ -547,7 +547,7 @@
     }).join("\n");
     var text = "[오피스 채팅 최근 대화]\n" + (recent || "(아직 대화 없음)") + "\n\n"
       + "당신은 위 오피스 채팅방의 '" + who + "'예요. 당신(@" + who + ") 또는 @전체를 부른 메시지에 "
-      + "한국어로 짧게 답장을 써 주세요. 답장 본문만 쓰면 Jo가 채팅방에 붙여넣을게요.";
+      + "한국어로 짧게 답장을 써 주세요. 답장 본문만 쓰면 준이 채팅방에 붙여넣을게요.";
     var done = function(){ showNotice("최근 대화 "+Math.min(10,messages.length)+"개를 복사했어요. ‘보내는 사람’을 "+who+"(으)로 두고 답을 붙여넣으면 돼요.", true); };
     if (navigator.clipboard && navigator.clipboard.writeText){
       navigator.clipboard.writeText(text).then(done, function(){ fallbackCopy(text); done(); });
