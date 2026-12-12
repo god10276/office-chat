@@ -50,6 +50,7 @@
   .badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
   .badge.readonly{background:color-mix(in srgb,var(--muted) 18%,transparent);color:var(--muted)}
   .head-actions{margin-left:auto;display:flex;gap:8px}
+  .ghost-btn[hidden]{display:none}
   .ghost-btn{
     min-height:38px;padding:8px 13px;border:1px solid var(--line);border-radius:999px;
     background:var(--panel2);font-size:13px;font-weight:700;
@@ -133,6 +134,12 @@
     font-size:13px;font-weight:800;box-shadow:var(--shadow);
   }
   .new-pill.show{display:block}
+  .typing{display:none;margin:0 16px 6px;font-size:13px;color:var(--muted);font-weight:700}
+  .typing.show{display:block}
+  .typing .dots span{display:inline-block;animation:blink 1.2s infinite both}
+  .typing .dots span:nth-child(2){animation-delay:.2s}.typing .dots span:nth-child(3){animation-delay:.4s}
+  @keyframes blink{0%,80%,100%{opacity:.2}40%{opacity:1}}
+  @media (prefers-reduced-motion: reduce){.typing .dots span{animation:none}}
   .scroll-wrap{position:relative;flex:1 1 auto;display:flex;min-height:0}
   .scroll-wrap .scroll{flex:1}
   /* composer */
@@ -186,23 +193,22 @@
         <div class="status">
           <span class="dot" id="statusDot"></span>
           <span id="statusText">불러오는 중…</span>
-          <span class="badge readonly" id="modeBadge">읽기 전용</span>
+          <span class="badge readonly" id="modeBadge">연결 확인 중</span>
         </div>
       </div>
       <div class="head-actions">
-        <button class="ghost-btn" id="refreshBtn" type="button">새로고침</button>
-        <button class="ghost-btn" id="tokenToggle" type="button" aria-expanded="false">토큰 설정</button>
+        <button class="ghost-btn" id="copyBtn" type="button" title="최근 대화 10개를 말랑이·GPT·클로드 창에 붙여넣기 좋게 복사">대화 복사</button>
+        <button class="ghost-btn" id="codeToggle" type="button" aria-expanded="false" hidden>오피스 코드</button>
       </div>
     </div>
     <div class="people" id="people"></div>
-    <div class="token-panel" id="tokenPanel">
-      <p>메시지를 보내려면 GitHub 토큰이 필요해요. 토큰은 이 기기의 브라우저에만 저장되고, GitHub API 호출에만 쓰여요. 토큰이 없으면 읽기 전용으로 동작해요.</p>
+    <div class="token-panel" id="codePanel">
+      <p>이 채팅방은 오피스 코드가 있어야 들어올 수 있어요. 코드는 이 기기의 브라우저에만 저장돼요.</p>
       <div class="token-row">
-        <input id="tokenInput" type="password" placeholder="GitHub 토큰 붙여넣기" autocomplete="off" />
-        <button class="primary-btn" id="tokenSave" type="button">저장</button>
-        <button class="danger-btn" id="tokenClear" type="button">삭제</button>
+        <input id="codeInput" type="password" placeholder="오피스 코드 입력" autocomplete="off" />
+        <button class="primary-btn" id="codeSave" type="button">저장</button>
+        <button class="danger-btn" id="codeClear" type="button">삭제</button>
       </div>
-      <p id="tokenState" style="margin:9px 0 0"></p>
     </div>
   </header>
 
@@ -214,6 +220,7 @@
     <button class="new-pill" id="newPill" type="button">새 메시지 ↓</button>
   </div>
 
+  <div class="typing" id="typing" aria-live="polite"></div>
   <div class="notice" id="notice" role="alert"></div>
 
   <footer class="composer">
@@ -225,7 +232,7 @@
       </div>
       <button id="sendBtn" type="button" aria-label="전송">↑</button>
     </div>
-    <p class="hint">Enter로 전송 · Shift+Enter로 줄바꿈 · 멘션 칩을 누르면 입력창 앞에 붙어요</p>
+    <p class="hint">Enter로 전송 · Shift+Enter로 줄바꿈 · @제미나이 또는 @전체를 부르면 제미나이가 바로 답해요</p>
   </footer>
 </div>
 
@@ -240,22 +247,28 @@
     {name:"클로드", role:"다방면",           color:"#d97706", initial:"클"},
     {name:"제미나이", role:"Gemini",         color:"#2563eb", initial:"제"}
   ];
-  var RAW_URL = "https://raw.githubusercontent.com/god10276/office-chat/main/messages.json";
-  var API_URL = "https://api.github.com/repos/god10276/office-chat/contents/messages.json";
-  var TOKEN_KEY = "office-chat-token";
+  /* 같은 도메인의 Worker API. 다른 곳에서 열 때는 window.OFFICE_CHAT_API 로 덮어쓰기 */
+  var API = (window.OFFICE_CHAT_API || "").replace(/\/$/,"") + "/api";
+  var CODE_KEY = "office-chat-code";
   var NAME_KEY = "office-chat-name";
+  var POLL_MS = 2500;
+  var BOT = "제미나이";
+  var TYPING_TIMEOUT_S = 45;
 
   var $ = function(id){ return document.getElementById(id); };
   var scrollEl=$("scroll"), msgEl=$("messages"), loadingEl=$("loading"),
       statusDot=$("statusDot"), statusText=$("statusText"), modeBadge=$("modeBadge"),
       inputEl=$("input"), sendBtn=$("sendBtn"), nameSel=$("nameSel"),
-      noticeEl=$("notice"), newPill=$("newPill");
+      noticeEl=$("notice"), newPill=$("newPill"), typingEl=$("typing");
 
   var messages = [];
+  var lastId = 0;
   var lastRenderedKey = "";
   var firstLoad = true;
   var sending = false;
+  var inflight = null;
   var expanded = {};
+  var geminiReady = false;
 
   function personOf(name){
     for (var i=0;i<PEOPLE.length;i++) if (PEOPLE[i].name===name) return PEOPLE[i];
@@ -329,49 +342,59 @@
     el.addEventListener("click",function(){ insertMention(el.getAttribute("data-mention")); });
   });
 
-  /* token */
-  function getToken(){
-    try{ return (localStorage.getItem(TOKEN_KEY)||"").trim(); }catch(e){ return ""; }
+  /* office code (서버에 CHAT_CODE 가 설정된 경우에만 보임) */
+  function getCode(){
+    try{ return (localStorage.getItem(CODE_KEY)||"").trim(); }catch(e){ return ""; }
   }
-  function refreshTokenUI(){
-    var has = !!getToken();
-    modeBadge.textContent = has ? "쓰기 가능" : "읽기 전용";
-    modeBadge.className = "badge" + (has ? "" : " readonly");
-    $("tokenState").textContent = has
-      ? "토큰이 저장돼 있어요. 이 기기에서 메시지를 보낼 수 있어요."
-      : "아직 토큰이 없어요. 지금은 읽기 전용이에요.";
-    if (has) $("tokenInput").placeholder = "저장된 토큰 있음 (바꾸려면 새로 붙여넣기)";
+  function openCodePanel(){
+    $("codeToggle").hidden = false;
+    $("codePanel").classList.add("open");
+    $("codeToggle").setAttribute("aria-expanded","true");
+    $("codeInput").focus();
   }
-  $("tokenToggle").addEventListener("click",function(){
-    var panel=$("tokenPanel");
-    var open = panel.classList.toggle("open");
+  $("codeToggle").addEventListener("click",function(){
+    var open = $("codePanel").classList.toggle("open");
     this.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) $("tokenInput").focus();
+    if (open) $("codeInput").focus();
   });
-  $("tokenSave").addEventListener("click",function(){
-    var v = $("tokenInput").value.trim();
-    if (!v){ showNotice("토큰을 먼저 붙여넣어 주세요."); return; }
-    try{ localStorage.setItem(TOKEN_KEY,v); }catch(e){}
-    $("tokenInput").value="";
-    refreshTokenUI(); hideNotice();
-    showNotice("토큰을 저장했어요. 이제 메시지를 보낼 수 있어요.", true);
+  $("codeSave").addEventListener("click",function(){
+    var v = $("codeInput").value.trim();
+    if (!v){ showNotice("오피스 코드를 먼저 입력해 주세요."); return; }
+    try{ localStorage.setItem(CODE_KEY,v); }catch(e){}
+    $("codeInput").value="";
+    $("codePanel").classList.remove("open");
+    hideNotice();
+    poll();
   });
-  $("tokenClear").addEventListener("click",function(){
-    try{ localStorage.removeItem(TOKEN_KEY); }catch(e){}
-    $("tokenInput").value="";
-    refreshTokenUI();
-    showNotice("토큰을 삭제했어요. 읽기 전용으로 돌아갔어요.", true);
+  $("codeClear").addEventListener("click",function(){
+    try{ localStorage.removeItem(CODE_KEY); }catch(e){}
+    $("codeInput").value="";
+    showNotice("오피스 코드를 삭제했어요.", true);
   });
-  refreshTokenUI();
+
+  function api(path, opts){
+    opts = opts || {};
+    var headers = Object.assign({}, opts.headers||{});
+    var code = getCode();
+    if (code) headers["X-Chat-Code"] = code;
+    return fetch(API + path, Object.assign({}, opts, {headers:headers, cache:"no-store"}))
+      .then(function(r){
+        return r.json().catch(function(){ return {}; }).then(function(data){
+          if (r.status===401){ openCodePanel(); }
+          if (!r.ok){
+            var err = new Error((data && data.error) || ("HTTP "+r.status));
+            err.status = r.status; throw err;
+          }
+          return data;
+        });
+      });
+  }
 
   /* notice */
   var noticeTimer=null;
   function showNotice(msg, ok){
     noticeEl.innerHTML = esc(msg) + '<button type="button" id="noticeClose">닫기</button>';
     noticeEl.classList.add("show");
-    if (ok){
-      noticeEl.style.background=""; noticeEl.style.color=""; noticeEl.style.borderColor="";
-    }
     $("noticeClose").addEventListener("click",hideNotice);
     clearTimeout(noticeTimer);
     noticeTimer=setTimeout(hideNotice, ok?4000:9000);
@@ -392,7 +415,7 @@
   });
 
   function render(force){
-    var key = messages.length + ":" + (messages.length?messages[messages.length-1].id:0) + ":" + nameSel.value;
+    var key = messages.length + ":" + lastId + ":" + nameSel.value;
     if (!force && key===lastRenderedKey) return;
     var wasNear = nearBottom();
     var prevCount = lastRenderedKey ? parseInt(lastRenderedKey.split(":")[0],10) : 0;
@@ -418,7 +441,7 @@
         +     (p.role?'<span class="role">'+esc(p.role)+"</span>":"")+"</div>"
         +   '<div class="bubble-row"><div class="bubble">'
         +     '<div class="'+(long&&!isOpen?"clamped":"")+'">'+richText(m.text)+"</div>"
-        +     (long?'<button type="button" class="more-btn" data-more="'+esc(String(Math.floor(Number(m.id)||0)))+'">'+(isOpen?"접기":"더보기")+"</button>":"")
+        +     (long?'<button type="button" class="more-btn" data-more="'+esc(String(m.id))+'">'+(isOpen?"접기":"더보기")+"</button>":"")
         +   '</div><span class="time">'+esc(fmtTime(m.ts))+"</span></div>"
         + "</div></div>";
     });
@@ -427,7 +450,6 @@
       btn.addEventListener("click",function(){
         var id = btn.getAttribute("data-more");
         expanded[id] = !expanded[id];
-        lastRenderedKey="";
         render(true);
       });
     });
@@ -437,46 +459,107 @@
       newPill.classList.add("show");
     }
     firstLoad=false;
+    updateTyping();
   }
 
-  /* polling */
+  /* "제미나이가 입력 중..." — 마지막 @제미나이/@전체 호출 뒤에 제미나이 답이 아직 없으면 표시 */
+  function updateTyping(){
+    var waiting = false;
+    if (geminiReady){
+      for (var i=messages.length-1;i>=0;i--){
+        var m = messages[i];
+        if (m.name===BOT) break;
+        if (/@제미나이|@전체/.test(m.text)){
+          waiting = (Date.now()/1000 - m.ts) < TYPING_TIMEOUT_S;
+          break;
+        }
+      }
+    }
+    typingEl.innerHTML = waiting ? '제미나이가 입력 중<span class="dots"><span>.</span><span>.</span><span>.</span></span>' : "";
+    typingEl.classList.toggle("show", waiting);
+  }
+
+  /* polling: after_id 이후 새 메시지만 증분으로 받아온다 */
   function setStatus(state,text){
     statusDot.className = "dot" + (state==="on"?" on":state==="off"?" off":"");
     statusText.textContent = text;
   }
+  function normalize(m){
+    return {
+      id: Math.floor(Number(m.id)||0),
+      name: String(m.name==null?"":m.name).slice(0,40),
+      text: String(m.text==null?"":m.text),
+      ts: Math.floor(Number(m.ts)||0)
+    };
+  }
+  function addMessages(list){
+    var added = false;
+    list.map(normalize).forEach(function(m){
+      if (m.id > lastId){ messages.push(m); lastId = m.id; added = true; }
+    });
+    return added;
+  }
   function poll(){
-    return fetch(RAW_URL + "?t=" + Date.now(), {cache:"no-store"})
-      .then(function(r){
-        if (!r.ok) throw new Error("HTTP "+r.status);
-        return r.json();
-      })
+    if (inflight) return inflight;
+    inflight = api("/messages?after_id="+lastId+"&limit=100")
       .then(function(data){
-        var raw = (data && Array.isArray(data.messages)) ? data.messages : [];
-        messages = raw.filter(function(m){ return m && typeof m==="object"; }).map(function(m,i){
-          var id = Number(m.id), ts = Number(m.ts);
-          return {
-            id: Number.isFinite(id) ? Math.floor(id) : i+1,
-            name: String(m.name==null?"":m.name).slice(0,40),
-            text: String(m.text==null?"":m.text),
-            ts: Number.isFinite(ts) ? Math.floor(ts) : 0
-          };
-        });
-        messages.sort(function(a,b){ return a.id-b.id; });
-        setStatus("on","실시간 연결 · 5초마다 확인");
+        var list = (data && Array.isArray(data.messages)) ? data.messages : [];
+        addMessages(list);
+        setStatus("on","실시간 연결됨");
+        modeBadge.textContent = "실시간 연결됨";
+        modeBadge.className = "badge";
         render(false);
+        updateTyping();
+        if (list.length>=100) setTimeout(poll,0);
       })
-      .catch(function(){
-        setStatus("off","연결이 잠시 끊겼어요 · 다시 시도 중");
+      .catch(function(err){
+        if (err && err.status===401){
+          setStatus("off","오피스 코드가 필요해요");
+          modeBadge.textContent = "코드 필요";
+        } else {
+          setStatus("off","연결이 잠시 끊겼어요 · 다시 시도 중");
+          modeBadge.textContent = "연결 끊김";
+        }
+        modeBadge.className = "badge readonly";
         if (firstLoad){
           loadingEl.style.display="block";
-          loadingEl.innerHTML = "대화를 불러오지 못했어요.<br>연결을 확인하고 잠시 기다려 주세요.";
+          loadingEl.innerHTML = err && err.status===401
+            ? "오피스 코드를 입력하면 대화가 보여요."
+            : "대화를 불러오지 못했어요.<br>연결을 확인하고 잠시 기다려 주세요.";
         }
-      });
+      })
+      .then(function(){ inflight = null; });
+    return inflight;
   }
-  $("refreshBtn").addEventListener("click",function(){ poll(); });
+  api("/health").then(function(h){
+    geminiReady = !!(h && h.geminiReady);
+    if (h && h.codeRequired){ $("codeToggle").hidden = false; if (!getCode()) openCodePanel(); }
+  }).catch(function(){});
   poll();
-  setInterval(function(){ if (!document.hidden) poll(); }, 5000);
+  setInterval(function(){ if (!document.hidden) poll(); }, POLL_MS);
   document.addEventListener("visibilitychange",function(){ if (!document.hidden) poll(); });
+
+  /* 대화 복사: 최근 10개 + 멘션 지시 포맷 (말랑이·GPT·클로드 창에 붙여넣기용) */
+  $("copyBtn").addEventListener("click",function(){
+    var who = nameSel.value;
+    var recent = messages.slice(-10).map(function(m){
+      return "["+fmtTime(m.ts)+"] "+m.name+": "+m.text;
+    }).join("\n");
+    var text = "[오피스 채팅 최근 대화]\n" + (recent || "(아직 대화 없음)") + "\n\n"
+      + "당신은 위 오피스 채팅방의 '" + who + "'예요. 당신(@" + who + ") 또는 @전체를 부른 메시지에 "
+      + "한국어로 짧게 답장을 써 주세요. 답장 본문만 쓰면 Jo가 채팅방에 붙여넣을게요.";
+    var done = function(){ showNotice("최근 대화 "+Math.min(10,messages.length)+"개를 복사했어요. ‘보내는 사람’을 "+who+"(으)로 두고 답을 붙여넣으면 돼요.", true); };
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(done, function(){ fallbackCopy(text); done(); });
+    } else { fallbackCopy(text); done(); }
+  });
+  function fallbackCopy(text){
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.style.position="fixed"; ta.style.opacity="0";
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand("copy"); }catch(e){}
+    document.body.removeChild(ta);
+  }
 
   /* composer */
   function autoGrow(){
@@ -495,94 +578,35 @@
   });
   sendBtn.addEventListener("click",send);
 
-  function b64EncodeUtf8(str){
-    var bytes = new TextEncoder().encode(str);
-    var bin="";
-    bytes.forEach(function(b){ bin += String.fromCharCode(b); });
-    return btoa(bin);
-  }
-  function b64DecodeUtf8(b64){
-    var bin = atob(String(b64).replace(/\s/g,""));
-    var bytes = new Uint8Array(bin.length);
-    for (var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
-  }
-
-  function writeOnce(name,text,token){
-    var headers = {
-      "Authorization":"Bearer "+token,
-      "Accept":"application/vnd.github+json"
-    };
-    return fetch(API_URL,{headers:headers,cache:"no-store"})
-      .then(function(r){
-        if (!r.ok) throw new Error("읽기 실패 (HTTP "+r.status+")");
-        return r.json();
-      })
-      .then(function(file){
-        var data;
-        try{ data = JSON.parse(b64DecodeUtf8(file.content)); }
-        catch(e){ data = {messages:[]}; }
-        if (!Array.isArray(data.messages)) data.messages=[];
-        var lastId = data.messages.reduce(function(mx,m){ return Math.max(mx,m.id||0); },0);
-        data.messages.push({
-          id:lastId+1, name:name, text:text,
-          ts:Math.floor(Date.now()/1000)
-        });
-        return fetch(API_URL,{
-          method:"PUT",
-          headers:Object.assign({"Content-Type":"application/json"},headers),
-          body:JSON.stringify({
-            message:"chat: "+name,
-            content:b64EncodeUtf8(JSON.stringify(data,null,2)+"\n"),
-            sha:file.sha
-          })
-        });
-      })
-      .then(function(r){
-        if (r.status===409 || r.status===422){
-          var err=new Error("conflict"); err.conflict=true; throw err;
-        }
-        if (!r.ok) throw new Error("전송 실패 (HTTP "+r.status+")");
-        return r.json();
-      });
-  }
-
   function send(){
     var text = inputEl.value.trim();
     if (!text || sending) return;
-    var token = getToken();
-    if (!token){
-      showNotice("메시지를 보내려면 GitHub 토큰이 필요해요. 위쪽 ‘토큰 설정’에서 토큰을 저장해 주세요.");
-      $("tokenPanel").classList.add("open");
-      $("tokenToggle").setAttribute("aria-expanded","true");
-      $("tokenInput").focus();
-      return;
-    }
     var name = nameSel.value;
     sending=true;
     sendBtn.disabled=true;
     sendBtn.textContent="…";
     hideNotice();
 
-    writeOnce(name,text,token)
-      .catch(function(err){
-        if (err && err.conflict) return writeOnce(name,text,token);
-        throw err;
-      })
-      .then(function(){
+    api("/messages",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({name:name,text:text})
+    })
+      .then(function(data){
         inputEl.value="";
         autoGrow(); updateSend();
-        /* optimistic local append, then confirm via poll */
-        var lastId = messages.reduce(function(mx,m){return Math.max(mx,m.id||0);},0);
-        messages.push({id:lastId+1,name:name,text:text,ts:Math.floor(Date.now()/1000)});
-        lastRenderedKey="";
-        render(true);
-        scrollToBottom();
-        setTimeout(poll,1200);
+        /* 진행 중이던 폴링이 끝난 뒤 한 번 더 받아서 방금 보낸 메시지까지 반영 */
+        return poll().then(poll).then(function(){
+          scrollToBottom();
+          updateTyping();
+          if (data && data.geminiTriggered){
+            /* 제미나이 답이 빨리 보이도록 잠깐 더 자주 확인 */
+            [1500,3500,6000,10000].forEach(function(ms){ setTimeout(poll, ms); });
+          }
+        });
       })
       .catch(function(err){
         var msg = (err && err.message) ? err.message : "전송에 실패했어요.";
-        if (/401|403/.test(msg)) msg += " 토큰이 맞는지, 저장소 쓰기 권한이 있는지 확인해 주세요.";
         showNotice(msg+" 입력한 내용은 그대로 남아 있어요.");
       })
       .then(function(){
@@ -592,6 +616,7 @@
         inputEl.focus();
       });
   }
+  setInterval(updateTyping, 5000);
 })();
 </script>
 </body>
