@@ -14,6 +14,10 @@ database_name = "office-chat"
 database_id = "a6c71d8e-228f-41cf-889d-a6886cd780e4"
 migrations_dir = "migrations"
 
+# 한국 접속 시 홍콩 엣지에서 Gemini API 호출이 차단되는 문제 방지 (도쿄 고정)
+[placement]
+region = "gcp:asia-northeast1"
+
 [vars]
 # 무료 키에서 쓸 Gemini 모델. 바꾸고 싶으면 여기만 수정.
 GEMINI_MODEL = "gemini-flash-latest"
