@@ -20,7 +20,7 @@ region = "gcp:asia-northeast1"
 
 [vars]
 # 무료 키에서 쓸 Gemini 모델. 바꾸고 싶으면 여기만 수정.
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 # 시크릿(커밋 금지, `wrangler secret put` 으로 등록):
 #   GEMINI_API_KEY  - AI Studio 키 (AQ. 형식). x-goog-api-key 헤더로만 전송.
