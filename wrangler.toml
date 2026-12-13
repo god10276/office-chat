@@ -1,0 +1,23 @@
+name = "office-chat"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+# public/ 의 index.html 을 같은 도메인에서 서빙하고, /api/* 만 Worker 코드로 보낸다.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "office-chat"
+database_id = "a6c71d8e-228f-41cf-889d-a6886cd780e4"
+migrations_dir = "migrations"
+
+[vars]
+# 무료 키에서 쓸 Gemini 모델. 바꾸고 싶으면 여기만 수정.
+GEMINI_MODEL = "gemini-flash-latest"
+
+# 시크릿(커밋 금지, `wrangler secret put` 으로 등록):
+#   GEMINI_API_KEY  - AI Studio 키 (AQ. 형식). x-goog-api-key 헤더로만 전송.
+#   CHAT_CODE       - (선택) 오피스 초대코드. 설정하면 쓰기/읽기에 코드가 필요.
