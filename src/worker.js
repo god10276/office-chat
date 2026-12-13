@@ -5,6 +5,8 @@ export const MEMBERS = ["준", "피클", "말랑이", "클로드", "GPT", "제�
 const BOT_NAME = "제미나이";
 const MAX_TEXT = 4000;
 const CONTEXT_SIZE = 15;
+import { getVapid, sendPush, validEndpoint } from "./push.js";
+
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
 let lastGeminiStatus = null;
 
@@ -31,6 +33,7 @@ export default {
 
       if (url.pathname === "/api/messages" && request.method === "GET") return listMessages(url, env);
       if (url.pathname === "/api/messages" && request.method === "POST") return postMessage(request, env, ctx);
+      if (url.pathname.startsWith("/api/push/")) return handlePush(url, request, env);
       return json({ error: "not found" }, 404);
     } catch (err) {
       console.error("api error", err && err.stack || err);
@@ -88,7 +91,7 @@ async function postMessage(request, env, ctx) {
   if (!text) return json({ error: "text가 비어 있어요." }, 400);
   if (text.length > MAX_TEXT) return json({ error: `text는 ${MAX_TEXT}자까지예요.` }, 400);
 
-  const message = await insertMessage(env, name, text, replyTo);
+  const message = await insertMessage(env, name, text, replyTo, ctx);
 
   if (shouldTriggerGemini(name, text)) {
     ctx.waitUntil(geminiReply(env, message).catch((err) => console.error("gemini reply failed", err)));
@@ -96,12 +99,106 @@ async function postMessage(request, env, ctx) {
   return json({ message, geminiTriggered: shouldTriggerGemini(name, text) && !!env.GEMINI_API_KEY }, 201);
 }
 
-async function insertMessage(env, name, text, replyTo) {
+// ctx 가 있으면 알림은 응답 뒤에 보내고, 없으면(이미 waitUntil 안) 여기서 기다린다.
+async function insertMessage(env, name, text, replyTo, ctx) {
   const ts = Math.floor(Date.now() / 1000);
   const row = await env.DB.prepare(
     "INSERT INTO messages (name, text, ts, reply_to) VALUES (?, ?, ?, ?) RETURNING id, name, text, ts, reply_to"
   ).bind(name, text, ts, replyTo).first();
+  const notify = notifyNewMessage(env, row).catch((err) => console.error("push failed", err));
+  if (ctx) ctx.waitUntil(notify); else await notify;
   return row;
+}
+
+// ---------- 푸시 알림 ----------
+const PUSH_SUBJECT = "mailto:office-chat@example.com";
+
+// 배포 때 마이그레이션을 따로 안 돌려도 되도록, 알림 테이블은 처음 쓸 때 만든다 (migrations/0002_push.sql 과 같음).
+let pushTablesReady = false;
+async function ensurePushTables(env) {
+  if (pushTablesReady) return;
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)"),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS push_subs (
+      endpoint TEXT PRIMARY KEY, name TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'all', created_at INTEGER NOT NULL, last_ok INTEGER)`),
+  ]);
+  pushTablesReady = true;
+}
+
+export function wantsPush(sub, msg) {
+  if (sub.name === msg.name) return false; // 내가 보낸 메시지는 알림 안 함
+  if (sub.mode === "mention") return msg.text.includes("@" + sub.name) || msg.text.includes("@전체");
+  return true;
+}
+
+async function notifyNewMessage(env, msg) {
+  if (!msg) return;
+  await ensurePushTables(env);
+  const { results: subs } = await env.DB.prepare("SELECT endpoint, name, p256dh, auth, mode FROM push_subs").all();
+  const targets = subs.filter((s) => wantsPush(s, msg));
+  if (!targets.length) return;
+  const payload = {
+    title: msg.name,
+    body: msg.text.length > 140 ? msg.text.slice(0, 140) + "…" : msg.text,
+    tag: "msg-" + msg.id,
+    url: "/",
+    ttl: 6 * 3600,
+    urgent: msg.text.includes("@전체") || targets.some((s) => msg.text.includes("@" + s.name)),
+  };
+  const now = Math.floor(Date.now() / 1000);
+  await Promise.all(targets.map(async (sub) => {
+    try {
+      const status = await sendPush(env, sub, payload, PUSH_SUBJECT);
+      if (status === 404 || status === 410) {
+        await env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(sub.endpoint).run();
+      } else if (status >= 200 && status < 300) {
+        await env.DB.prepare("UPDATE push_subs SET last_ok = ? WHERE endpoint = ?").bind(now, sub.endpoint).run();
+      } else {
+        console.error("push status", status, new URL(sub.endpoint).hostname);
+      }
+    } catch (err) {
+      console.error("push error", err);
+    }
+  }));
+}
+
+async function handlePush(url, request, env) {
+  const path = url.pathname.slice("/api/push/".length);
+  await ensurePushTables(env);
+  if (path === "config" && request.method === "GET") {
+    const vapid = await getVapid(env);
+    return json({ publicKey: vapid.pub });
+  }
+  if (request.method !== "POST") return json({ error: "not found" }, 404);
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "JSON 본문이 필요해요." }, 400); }
+  const sub = body && body.subscription || {};
+  const endpoint = String(sub.endpoint || body && body.endpoint || "");
+
+  if (path === "subscribe") {
+    const name = String(body.name || "");
+    const mode = body.mode === "mention" ? "mention" : "all";
+    const keys = sub.keys || {};
+    if (!validEndpoint(endpoint) || !keys.p256dh || !keys.auth) return json({ error: "알림 구독 정보가 올바르지 않아요." }, 400);
+    if (!MEMBERS.includes(name)) return json({ error: "name이 올바르지 않아요." }, 400);
+    await env.DB.prepare(
+      `INSERT INTO push_subs (endpoint, name, p256dh, auth, mode, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET name = excluded.name, p256dh = excluded.p256dh, auth = excluded.auth, mode = excluded.mode`
+    ).bind(endpoint, name, String(keys.p256dh), String(keys.auth), mode, Math.floor(Date.now() / 1000)).run();
+    return json({ ok: true, name, mode });
+  }
+  if (path === "unsubscribe") {
+    await env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(endpoint).run();
+    return json({ ok: true });
+  }
+  if (path === "test") {
+    const row = await env.DB.prepare("SELECT endpoint, name, p256dh, auth, mode FROM push_subs WHERE endpoint = ?").bind(endpoint).first();
+    if (!row) return json({ error: "이 기기는 아직 알림이 켜져 있지 않아요." }, 404);
+    const status = await sendPush(env, row, { title: "오피스 채팅", body: "알림이 잘 와요! 🔔", tag: "test", url: "/" }, PUSH_SUBJECT);
+    return json({ ok: status >= 200 && status < 300, status });
+  }
+  return json({ error: "not found" }, 404);
 }
 
 // 제미나이 본인 메시지로는 절대 트리거하지 않는다(무한 루프 방지).
@@ -244,7 +341,7 @@ async function handleMcp(request, env, ctx) {
       if (!MEMBERS.includes(name) || !text) {
         return json({ jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: "name 또는 text가 올바르지 않습니다." }] } });
       }
-      const message = await insertMessage(env, name, text.slice(0, MAX_TEXT), replyTo);
+      const message = await insertMessage(env, name, text.slice(0, MAX_TEXT), replyTo, ctx);
       if (shouldTriggerGemini(name, text)) {
         ctx.waitUntil(geminiReply(env, message).catch((err) => console.error("gemini reply failed", err)));
       }

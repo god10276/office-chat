@@ -208,6 +208,9 @@
   textarea#input:focus{border-color:var(--ink);background:var(--bg)}
   #sendBtn{border-radius:12px;background:var(--line);color:var(--muted)}
   #sendBtn.ready{background:var(--ink);color:#fff}
+  #pushMode{flex:1 1 220px;min-height:42px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:15px}
+  .push-note{margin:9px 0 0!important;font-size:12.5px!important}
+  #pushToggle.on{background:var(--ink);color:#fff;border-color:var(--ink)}
   button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 </style>
 </head>
@@ -225,6 +228,7 @@
         </div>
       </div>
       <div class="head-actions">
+        <button class="ghost-btn" id="pushToggle" type="button" aria-expanded="false" aria-controls="pushPanel">🔔 알림</button>
         <button class="ghost-btn" id="copyBtn" type="button" title="최근 대화 10개를 말랑이·GPT·클로드 창에 붙여넣기 좋게 복사">대화 복사</button>
         <button class="ghost-btn" id="codeToggle" type="button" aria-expanded="false" hidden>오피스 코드</button>
       </div>
@@ -237,6 +241,19 @@
         <button class="primary-btn" id="codeSave" type="button">저장</button>
         <button class="danger-btn" id="codeClear" type="button">삭제</button>
       </div>
+    </div>
+    <div class="token-panel" id="pushPanel">
+      <p id="pushState">새 메시지가 오면 이 기기로 알림을 보내 드려요.</p>
+      <div class="token-row">
+        <select id="pushMode" aria-label="알림 받을 메시지">
+          <option value="all">모든 새 메시지</option>
+          <option value="mention">나를 부를 때만 (@내이름 · @전체)</option>
+        </select>
+        <button class="primary-btn" id="pushOn" type="button">이 기기에서 알림 받기</button>
+        <button class="ghost-btn" id="pushTest" type="button" hidden>테스트</button>
+        <button class="danger-btn" id="pushOff" type="button" hidden>끄기</button>
+      </div>
+      <p class="push-note">‘보내는 사람’으로 고른 이름 기준이에요. 내가 보낸 메시지는 알림이 오지 않아요.</p>
     </div>
   </header>
 
@@ -357,6 +374,7 @@
   nameSel.addEventListener("change",function(){
     try{ localStorage.setItem(NAME_KEY,nameSel.value); }catch(e){}
     render(true);
+    if (typeof syncPushName==="function") syncPushName();
   });
 
   function insertMention(name){
@@ -520,10 +538,15 @@
       ts: Math.floor(Number(m.ts)||0)
     };
   }
+  var unread = 0, baseTitle = document.title;
+  function updateTitle(){ document.title = unread ? "("+unread+") "+baseTitle : baseTitle; }
   function addMessages(list){
     var added = false;
     list.map(normalize).forEach(function(m){
-      if (m.id > lastId){ messages.push(m); lastId = m.id; added = true; }
+      if (m.id > lastId){
+        messages.push(m); lastId = m.id; added = true;
+        if (!firstLoad && document.hidden && m.name !== nameSel.value) unread++;
+      }
     });
     return added;
   }
@@ -533,6 +556,7 @@
       .then(function(data){
         var list = (data && Array.isArray(data.messages)) ? data.messages : [];
         addMessages(list);
+        updateTitle();
         setStatus("on","새 메시지 자동 확인 중");
         modeBadge.textContent = "실시간 연결됨";
         modeBadge.className = "badge";
@@ -564,8 +588,106 @@
     if (h && h.codeRequired){ $("codeToggle").hidden = false; if (!getCode()) openCodePanel(); }
   }).catch(function(){});
   poll();
-  setInterval(function(){ if (!document.hidden) poll(); }, POLL_MS);
-  document.addEventListener("visibilitychange",function(){ if (!document.hidden) poll(); });
+  /* 다른 탭을 보고 있을 때는 덜 자주(10초) 확인하고, 탭 제목에 안 읽은 개수를 보여줘요 */
+  var tick = 0;
+  setInterval(function(){ tick++; if (!document.hidden || tick%4===0) poll(); }, POLL_MS);
+  document.addEventListener("visibilitychange",function(){
+    if (!document.hidden){ unread = 0; updateTitle(); poll(); }
+  });
+
+  /* ---------- 푸시 알림 (화면을 닫아도 휴대폰·PC로 알림) ---------- */
+  var PUSH_MODE_KEY = "office-chat-push-mode";
+  var swReg = null;
+  var pushToggle=$("pushToggle"), pushPanel=$("pushPanel"), pushState=$("pushState"),
+      pushOn=$("pushOn"), pushOff=$("pushOff"), pushTest=$("pushTest"), pushMode=$("pushMode");
+  try{ var savedMode = localStorage.getItem(PUSH_MODE_KEY); if (savedMode) pushMode.value = savedMode; }catch(e){}
+
+  function pushSupported(){ return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+  function isIOS(){ return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1); }
+  function isStandalone(){ return (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone===true; }
+  function keyToBytes(b64){
+    var pad = "=".repeat((4 - b64.length % 4) % 4);
+    var raw = atob((b64 + pad).replace(/-/g,"+").replace(/_/g,"/"));
+    var out = new Uint8Array(raw.length);
+    for (var i=0;i<raw.length;i++) out[i]=raw.charCodeAt(i);
+    return out;
+  }
+  function currentSub(){
+    return swReg ? swReg.pushManager.getSubscription() : Promise.resolve(null);
+  }
+  function refreshPushUI(){
+    if (!pushSupported()){
+      pushState.textContent = isIOS() && !isStandalone()
+        ? "아이폰·아이패드는 Safari 공유 버튼 → ‘홈 화면에 추가’로 만든 앱에서 열어야 알림을 받을 수 있어요 (iOS 16.4 이상)."
+        : "이 브라우저는 알림을 지원하지 않아요. 크롬이나 사파리 최신 버전에서 열어 주세요.";
+      pushOn.hidden = true; pushOff.hidden = true; pushTest.hidden = true; pushMode.hidden = true;
+      return Promise.resolve();
+    }
+    return currentSub().then(function(sub){
+      var on = !!sub && Notification.permission==="granted";
+      pushToggle.classList.toggle("on", on);
+      pushToggle.textContent = on ? "🔔 알림 켜짐" : "🔔 알림";
+      pushOff.hidden = !on; pushTest.hidden = !on;
+      pushOn.textContent = on ? "설정 저장" : "이 기기에서 알림 받기";
+      if (Notification.permission==="denied"){
+        pushState.textContent = "이 브라우저에서 알림이 차단돼 있어요. 브라우저(또는 휴대폰) 설정에서 이 사이트 알림을 허용해 주세요.";
+      } else {
+        pushState.textContent = on
+          ? "이 기기에서 ‘"+nameSel.value+"’(으)로 알림을 받고 있어요."
+          : "새 메시지가 오면 채팅방을 닫아 둬도 이 기기로 알림을 보내 드려요.";
+      }
+    });
+  }
+  function saveSub(sub){
+    return api("/push/subscribe",{
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({subscription: sub.toJSON(), name: nameSel.value, mode: pushMode.value})
+    });
+  }
+  window.syncPushName = function(){
+    currentSub().then(function(sub){ if (sub) return saveSub(sub); }).then(refreshPushUI).catch(function(){});
+  };
+  pushToggle.addEventListener("click",function(){
+    var open = pushPanel.classList.toggle("open");
+    this.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) refreshPushUI();
+  });
+  pushOn.addEventListener("click",function(){
+    if (!swReg){ showNotice("알림 준비 중이에요. 잠시 뒤 다시 눌러 주세요."); return; }
+    try{ localStorage.setItem(PUSH_MODE_KEY,pushMode.value); }catch(e){}
+    pushOn.disabled = true;
+    Promise.resolve(Notification.requestPermission()).then(function(perm){
+      if (perm!=="granted"){ var e=new Error("알림을 허용해야 받을 수 있어요."); throw e; }
+      return currentSub().then(function(sub){
+        if (sub) return sub;
+        return api("/push/config").then(function(cfg){
+          return swReg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:keyToBytes(cfg.publicKey)});
+        });
+      });
+    }).then(saveSub).then(function(){
+      showNotice("알림을 켰어요. ‘테스트’로 확인해 보세요.", true);
+    }).catch(function(err){
+      showNotice((err && err.message) || "알림을 켜지 못했어요.");
+    }).then(function(){ pushOn.disabled = false; refreshPushUI(); });
+  });
+  pushOff.addEventListener("click",function(){
+    currentSub().then(function(sub){
+      if (!sub) return;
+      return api("/push/unsubscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:sub.endpoint})})
+        .catch(function(){}).then(function(){ return sub.unsubscribe(); });
+    }).then(function(){ showNotice("이 기기의 알림을 껐어요.", true); refreshPushUI(); });
+  });
+  pushTest.addEventListener("click",function(){
+    currentSub().then(function(sub){
+      if (!sub) throw new Error("알림이 꺼져 있어요.");
+      return api("/push/test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:sub.endpoint})});
+    }).then(function(r){
+      showNotice(r && r.ok ? "테스트 알림을 보냈어요." : "알림 서버가 거절했어요 (코드 "+(r&&r.status)+"). 끄고 다시 켜 보세요.", r && r.ok);
+    }).catch(function(err){ showNotice(err.message); });
+  });
+  if ("serviceWorker" in navigator){
+    navigator.serviceWorker.register("/sw.js").then(function(reg){ swReg = reg; refreshPushUI(); }).catch(function(){});
+  } else { refreshPushUI(); }
 
   /* 대화 복사: 최근 10개 + 멘션 지시 포맷 (말랑이·GPT·클로드 창에 붙여넣기용) */
   $("copyBtn").addEventListener("click",function(){
