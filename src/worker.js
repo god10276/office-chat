@@ -6,6 +6,7 @@ const BOT_NAME = "제미나이";
 const MAX_TEXT = 4000;
 const CONTEXT_SIZE = 15;
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
+let lastGeminiStatus = null;
 
 export default {
   async fetch(request, env, ctx) {
@@ -17,7 +18,7 @@ export default {
 
     try {
       if (url.pathname === "/api/health" && request.method === "GET") {
-        return json({ ok: true, geminiReady: !!env.GEMINI_API_KEY, codeRequired: !!env.CHAT_CODE });
+        return json({ ok: true, geminiReady: !!env.GEMINI_API_KEY, codeRequired: !!env.CHAT_CODE, lastGeminiStatus });
       }
       if (!checkCode(request, env)) return json({ error: "오피스 코드가 필요해요." }, 401);
 
@@ -124,7 +125,7 @@ export function buildPrompt(history, trigger) {
 }
 
 async function callGemini(env, history, trigger) {
-  const model = env.GEMINI_MODEL || "gemini-flash-latest";
+  const model = env.GEMINI_MODEL || "gemini-2.5-flash";
   const base = env.GEMINI_API_BASE || GEMINI_BASE;
   const res = await fetch(`${base}/models/${encodeURIComponent(model)}:generateContent`, {
     method: "POST",
@@ -146,9 +147,12 @@ async function callGemini(env, history, trigger) {
     }),
   });
   if (!res.ok) {
-    console.error("gemini http", res.status, (await res.text()).slice(0, 500));
+    const errText = (await res.text()).slice(0, 300);
+    lastGeminiStatus = `http ${res.status}: ${errText}`;
+    console.error("gemini http", res.status, errText);
     return null;
   }
+  lastGeminiStatus = "ok";
   const data = await res.json();
   const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [];
   const text = parts.filter((p) => p && typeof p.text === "string" && !p.thought).map((p) => p.text).join("").trim();
