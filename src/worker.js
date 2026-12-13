@@ -11,7 +11,7 @@ let lastGeminiStatus = null;
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === "/mcp") {
+    if (url.pathname === "/mcp" || url.pathname === "/api/mcp") {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });
       if (!checkCode(request, env)) return json({ error: "오피스 코드가 필요해요." }, 401);
       if (request.method === "POST") return handleMcp(request, env, ctx);
