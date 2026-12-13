@@ -3,32 +3,28 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="color-scheme" content="light dark" />
+<meta name="color-scheme" content="light" />
+<meta name="theme-color" content="#FFFFFF" />
 <link rel="icon" href="data:," />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
 <title>오피스 채팅 웹</title>
 <style>
+  /* 피드 라이트박스와 같은 톤: 흰 바탕, #F5F5F7 면, #E5E5EA 실선, 검정은 선택·내 메시지, 빨강은 경고에만.
+     기기가 다크 모드여도 항상 밝게 보여요. */
   :root{
-    color-scheme: light dark;
-    --bg:#b9c9d8; --bg2:#c7d5e2; --panel:#eef3f8; --panel2:#ffffff;
-    --ink:#17212b; --muted:#5d6d7d; --line:rgba(23,33,43,.10);
-    --bubble:#ffffff; --bubble-ink:#17212b; --mine:#ffe45c; --mine-ink:#231f08;
-    --chip:#ffffff; --accent:#0f766e; --danger:#c2414b; --ok:#12805c;
-    --shadow:0 8px 28px rgba(31,52,72,.14); --radius:20px;
-  }
-  @media (prefers-color-scheme: dark){
-    :root{
-      --bg:#10161d; --bg2:#141d26; --panel:#1a242f; --panel2:#202b37;
-      --ink:#eef3f8; --muted:#9fb0c0; --line:rgba(238,243,248,.12);
-      --bubble:#243140; --bubble-ink:#eef3f8; --mine:#f5d94e; --mine-ink:#231f08;
-      --chip:#243140; --accent:#2dd4bf; --danger:#fb7185; --ok:#34d399;
-      --shadow:0 8px 28px rgba(0,0,0,.35);
-    }
+    color-scheme: light;
+    --bg:#FFFFFF; --bg2:#FFFFFF; --panel:#FFFFFF; --panel2:#F5F5F7;
+    --ink:#111113; --muted:#6E6E73; --line:#E5E5EA;
+    --bubble:#F5F5F7; --bubble-ink:#111113; --mine:#111113; --mine-ink:#FFFFFF;
+    --chip:#FFFFFF; --accent:#111113; --danger:#FF3B30; --ok:#34C759;
+    --shadow:0 10px 30px rgba(0,0,0,.12); --radius:14px;
   }
   *{box-sizing:border-box}
   html,body{height:100%}
   body{
-    margin:0; font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR","Segoe UI",sans-serif;
-    background:linear-gradient(180deg,var(--bg2),var(--bg)); color:var(--ink);
+    margin:0; font-family:Pretendard,"Pretendard Variable",-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;
+    background:var(--bg); color:var(--ink);
     -webkit-font-smoothing:antialiased;
   }
   button,select,input,textarea{font:inherit;color:inherit}
@@ -84,13 +80,12 @@
     min-height:42px;padding:9px 16px;border:0;border-radius:12px;background:var(--accent);
     color:#fff;font-weight:800;
   }
-  @media (prefers-color-scheme: dark){.primary-btn{color:#06231f}}
   .danger-btn{min-height:42px;padding:9px 14px;border:1px solid var(--line);border-radius:12px;background:transparent;color:var(--danger);font-weight:700}
   /* messages */
   .scroll{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;padding:16px 14px 10px;scroll-behavior:smooth}
   @media (prefers-reduced-motion: reduce){.scroll{scroll-behavior:auto}}
   .day{display:flex;justify-content:center;margin:14px 0 12px}
-  .day span{font-size:12px;color:var(--muted);background:color-mix(in srgb,var(--panel) 75%,transparent);padding:4px 12px;border-radius:999px}
+  .day span{font-size:12px;color:var(--muted);background:var(--panel);border:1px solid var(--line);padding:4px 12px;border-radius:999px}
   .msg{display:flex;gap:9px;margin:0 0 14px;align-items:flex-start}
   .msg.mine{flex-direction:row-reverse}
   .msg .av{margin-top:18px}
@@ -105,11 +100,11 @@
   .bubble{
     background:var(--bubble);color:var(--bubble-ink);border-radius:6px 18px 18px 18px;
     padding:11px 14px;font-size:15.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;
-    box-shadow:0 2px 8px rgba(31,52,72,.07);
+    border:1px solid var(--line);box-shadow:0 1px 3px rgba(20,24,40,.05);
   }
-  .msg.mine .bubble{background:var(--mine);color:var(--mine-ink);border-radius:18px 6px 18px 18px}
+  .msg.mine .bubble{background:var(--mine);color:var(--mine-ink);border-color:transparent;border-radius:18px 6px 18px 18px}
   .bubble .mention{font-weight:800;color:var(--accent)}
-  .msg.mine .bubble .mention{color:#7c2d12}
+  .msg.mine .bubble .mention{color:#fff;text-decoration:underline;text-underline-offset:2px}
   .bubble a{color:inherit;text-decoration:underline;text-underline-offset:2px;word-break:break-all}
   .time{font-size:11px;color:var(--muted);flex:0 0 auto;padding-bottom:2px}
   .more-btn{
@@ -125,7 +120,6 @@
     display:none;margin:0 14px 8px;padding:11px 14px;border-radius:14px;font-size:13.5px;line-height:1.5;
     background:#fff1f2;color:#9f1239;border:1px solid #fecdd3;
   }
-  @media (prefers-color-scheme: dark){.notice{background:#3b1620;color:#fda4af;border-color:#5b2333}}
   .notice.show{display:block}
   .notice button{margin-left:8px;border:0;background:none;font-weight:800;color:inherit;text-decoration:underline;min-height:32px;padding:4px 2px}
   .new-pill{
@@ -167,7 +161,7 @@
   }
   textarea#input:focus{border-color:var(--accent)}
   #sendBtn{
-    flex:0 0 auto;width:52px;height:52px;border-radius:50%;border:0;background:#9db4c6;color:#fff;
+    flex:0 0 auto;width:52px;height:52px;border-radius:50%;border:0;background:#c7cdd9;color:#fff;
     font-size:21px;font-weight:900;display:grid;place-items:center;transition:background .15s;
   }
   #sendBtn.ready{background:var(--accent)}
@@ -181,6 +175,36 @@
     select#nameSel{max-width:96px;font-size:13px}
     .hint{display:none}
   }
+  /* ---- 라이트박스 스타일 덮어쓰기 ---- */
+  header{background:var(--bg);backdrop-filter:none}
+  h1{letter-spacing:-.02em;font-weight:800}
+  .ghost-btn{border-radius:10px;min-height:44px;font-weight:600;background:var(--bg)}
+  .ghost-btn:hover{border-color:var(--ink)}
+  .person{border-radius:10px;background:var(--bg)}
+  .person:hover{border-color:var(--ink)}
+  .badge{background:var(--panel2);color:var(--ink)}
+  .badge.readonly{background:var(--panel2);color:var(--muted)}
+  .token-panel{background:var(--panel2);border:0;border-radius:14px}
+  .token-row input{background:var(--bg);border-radius:8px}
+  .token-row input:focus{border-color:var(--ink)}
+  .primary-btn{background:var(--ink);color:#fff;border-radius:10px}
+  .danger-btn{border-radius:10px}
+  .bubble{box-shadow:none;border:0}
+  .msg.mine .bubble .mention{color:#fff;text-decoration:underline;text-underline-offset:2px}
+  .bubble .mention{color:var(--ink)}
+  .day span{background:var(--panel2);border:0}
+  .notice{background:#FFF2F1;color:#C9261C;border-color:#FFD3CF}
+  .new-pill{background:var(--ink);color:#fff}
+  .composer{background:var(--bg);backdrop-filter:none}
+  .chip{border-radius:10px;color:var(--ink)!important;font-weight:600}
+  .chip:hover{border-color:var(--ink)}
+  .chip.all{background:var(--ink);color:#fff!important}
+  select#nameSel{border-radius:10px;background:var(--bg)}
+  textarea#input{border-radius:14px;background:var(--panel2);border-color:transparent}
+  textarea#input:focus{border-color:var(--ink);background:var(--bg)}
+  #sendBtn{border-radius:12px;background:var(--line);color:var(--muted)}
+  #sendBtn.ready{background:var(--ink);color:#fff}
+  button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 </style>
 </head>
 <body>
@@ -505,7 +529,7 @@
       .then(function(data){
         var list = (data && Array.isArray(data.messages)) ? data.messages : [];
         addMessages(list);
-        setStatus("on","실시간 연결됨");
+        setStatus("on","새 메시지 자동 확인 중");
         modeBadge.textContent = "실시간 연결됨";
         modeBadge.className = "badge";
         render(false);
