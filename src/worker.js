@@ -20,6 +20,17 @@ export default {
       if (url.pathname === "/api/health" && request.method === "GET") {
         return json({ ok: true, geminiReady: !!env.GEMINI_API_KEY, codeRequired: !!env.CHAT_CODE, lastGeminiStatus });
       }
+      if (url.pathname === "/api/test-gemini" && request.method === "GET") {
+        const model = env.GEMINI_MODEL || "gemini-2.5-flash";
+        const base = env.GEMINI_API_BASE || GEMINI_BASE;
+        const r = await fetch(`${base}/models/${encodeURIComponent(model)}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY || "" },
+          body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "안녕, 한 줄로 인사해줘" }] }] }),
+        });
+        const bodyText = await r.text();
+        return json({ status: r.status, ok: r.ok, cf: request.cf && request.cf.colo, body: bodyText.slice(0, 500) });
+      }
       if (!checkCode(request, env)) return json({ error: "오피스 코드가 필요해요." }, 401);
 
       if (url.pathname === "/api/messages" && request.method === "GET") return listMessages(url, env);
