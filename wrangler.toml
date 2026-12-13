@@ -11,7 +11,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "office-chat"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "a6c71d8e-228f-41cf-889d-a6886cd780e4"
 migrations_dir = "migrations"
 
 [vars]
