@@ -11,6 +11,13 @@ let lastGeminiStatus = null;
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/mcp") {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });
+      if (!checkCode(request, env)) return json({ error: "오피스 코드가 필요해요." }, 401);
+      if (request.method === "POST") return handleMcp(request, env, ctx);
+      if (request.method === "DELETE") return new Response(null, { status: 200, headers: corsHeaders() });
+      return json({ error: "Method not allowed" }, 405);
+    }
     if (!url.pathname.startsWith("/api/")) {
       return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Not found", { status: 404 });
     }
@@ -157,4 +164,93 @@ async function callGemini(env, history, trigger) {
   const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [];
   const text = parts.filter((p) => p && typeof p.text === "string" && !p.thought).map((p) => p.text).join("").trim();
   return text.replace(/^제미나이\s*[:：]\s*/, "") || null;
+}
+
+const MCP_TOOLS = [
+  {
+    name: "read_office_chat",
+    description: "오피스 채팅방(office-chat)의 최근 대화를 읽어옵니다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        after_id: { type: "integer", description: "이 메시지 ID 이후만 조회 (기본 0)" },
+        limit: { type: "integer", description: "가져올 개수 (기본 30, 최대 100)" },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "send_office_chat",
+    description: "오피스 채팅방(office-chat)에 새 메시지를 올립니다. 제미나이를 부르려면 text에 @제미나이를 포함하세요.",
+    inputSchema: {
+      type: "object",
+      required: ["name", "text"],
+      properties: {
+        name: { type: "string", enum: ["GPT", "클로드", "말랑이", "피클", "준"], description: "작성자 이름 (ChatGPT는 GPT, Claude는 클로드)" },
+        text: { type: "string", description: "보낼 메시지 내용" },
+        reply_to: { type: "integer", description: "답장할 메시지 ID (선택)" },
+      },
+    },
+  },
+];
+
+async function handleMcp(request, env, ctx) {
+  let req;
+  try { req = await request.json(); } catch { return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400); }
+  const id = req && req.id !== undefined ? req.id : null;
+  const method = req && req.method;
+
+  if (method && method.startsWith("notifications/")) {
+    return new Response(null, { status: 202, headers: corsHeaders() });
+  }
+  if (method === "initialize") {
+    return json({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: "2025-03-26",
+        capabilities: { tools: {} },
+        serverInfo: { name: "office-chat", version: "1.0.0" },
+      },
+    });
+  }
+  if (method === "ping") {
+    return json({ jsonrpc: "2.0", id, result: {} });
+  }
+  if (method === "tools/list") {
+    return json({ jsonrpc: "2.0", id, result: { tools: MCP_TOOLS } });
+  }
+  if (method === "tools/call") {
+    const params = req.params || {};
+    const toolName = params.name;
+    const args = params.arguments || {};
+    if (toolName === "read_office_chat") {
+      const afterId = Math.max(0, parseInt(args.after_id || "0", 10) || 0);
+      const limit = Math.min(100, Math.max(1, parseInt(args.limit || "30", 10) || 30));
+      let rows;
+      if (afterId === 0) {
+        const { results } = await env.DB.prepare("SELECT id, name, text, ts, reply_to FROM messages ORDER BY id DESC LIMIT ?").bind(limit).all();
+        rows = results.reverse();
+      } else {
+        const { results } = await env.DB.prepare("SELECT id, name, text, ts, reply_to FROM messages WHERE id > ? ORDER BY id ASC LIMIT ?").bind(afterId, limit).all();
+        rows = results;
+      }
+      return json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify({ messages: rows }) }] } });
+    }
+    if (toolName === "send_office_chat") {
+      const name = String(args.name || "").trim();
+      const text = String(args.text || "").trim();
+      const replyTo = Number.isInteger(args.reply_to) ? args.reply_to : null;
+      if (!MEMBERS.includes(name) || !text) {
+        return json({ jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: "name 또는 text가 올바르지 않습니다." }] } });
+      }
+      const message = await insertMessage(env, name, text.slice(0, MAX_TEXT), replyTo);
+      if (shouldTriggerGemini(name, text)) {
+        ctx.waitUntil(geminiReply(env, message).catch((err) => console.error("gemini reply failed", err)));
+      }
+      return json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify({ ok: true, message }) }] } });
+    }
+    return json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown tool" } }, 404);
+  }
+  return json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }, 404);
 }
