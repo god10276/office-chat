@@ -79,6 +79,9 @@
     font-weight:800;font-size:13px;flex:0 0 auto;
   }
   .av.sm{width:30px;height:30px;font-size:11.5px}
+  .av{position:relative;overflow:hidden}
+  .av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .av i{font-style:normal}
 
   /* 코드 · 알림 패널 */
   .token-panel{display:none;margin-top:10px;padding:14px;border-radius:16px;background:var(--tint);border:1px solid color-mix(in srgb,var(--purple) 12%,transparent)}
@@ -125,6 +128,29 @@
   .time{font-size:11px;color:var(--muted);flex:0 0 auto;padding-bottom:3px}
   .more-btn{display:block;margin-top:6px;padding:4px 0;min-height:30px;border:0;background:none;color:var(--purple);font-size:13px;font-weight:700;text-align:left}
   .msg.mine .more-btn{color:#fff;opacity:.9}
+  /* 답글 */
+  .bubble{cursor:pointer}
+  .msg.replying .bubble{box-shadow:0 0 0 2px var(--purple2)}
+  .msg.flash .bubble{animation:flash 1.2s ease}
+  @keyframes flash{0%,40%{box-shadow:0 0 0 4px color-mix(in srgb,var(--purple) 45%,transparent)}100%{box-shadow:var(--shadow-sm)}}
+  @media (prefers-reduced-motion: reduce){.msg.flash .bubble{animation:none;box-shadow:0 0 0 3px var(--purple2)}}
+  .quote{
+    display:block;width:100%;text-align:left;margin:0 0 7px;padding:6px 10px;border:0;border-left:3px solid var(--purple2);
+    border-radius:8px;background:var(--tint);color:var(--ink);font-size:13px;line-height:1.4;white-space:normal;
+  }
+  .quote b{display:block;font-size:12px;color:var(--purple)}
+  .quote span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;color:#52525B;overflow:hidden;word-break:break-all}
+  .msg.mine .quote{background:rgba(255,255,255,.16);border-left-color:rgba(255,255,255,.75);color:#fff}
+  .msg.mine .quote b,.msg.mine .quote span{color:#fff}
+  .reply-bar{
+    display:flex;align-items:center;gap:10px;margin:0 4px 8px;padding:8px 8px 8px 12px;background:var(--card);
+    border:1px solid var(--line);border-left:3px solid var(--purple);border-radius:14px;box-shadow:var(--shadow-sm);
+  }
+  .reply-ico{color:var(--purple);font-weight:800}
+  .reply-body{flex:1;min-width:0;font-size:13px;line-height:1.35}
+  .reply-body b{display:block;color:var(--purple);font-size:12.5px}
+  .reply-body span{display:block;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #replyCancel{flex:0 0 auto;width:32px;height:32px;border:0;border-radius:50%;background:var(--tint);color:var(--purple);font-weight:700}
   .clamped{display:-webkit-box;-webkit-line-clamp:9;-webkit-box-orient:vertical;overflow:hidden}
   .empty,.loading{text-align:center;color:var(--muted);padding:56px 20px;line-height:1.7;font-size:15px}
   .empty b{color:var(--ink);font-size:17px}
@@ -259,6 +285,11 @@
 
   <footer class="composer">
     <div class="chips" id="chips"></div>
+    <div class="reply-bar" id="replyBar" hidden>
+      <span class="reply-ico" aria-hidden="true">↩</span>
+      <div class="reply-body"><b id="replyName"></b><span id="replyText"></span></div>
+      <button type="button" id="replyCancel" aria-label="답글 취소">✕</button>
+    </div>
     <div class="input-row">
       <select id="nameSel" aria-label="보내는 사람"></select>
       <div class="text-wrap">
@@ -266,7 +297,7 @@
       </div>
       <button id="sendBtn" type="button" aria-label="전송">↑</button>
     </div>
-    <p class="hint">Enter로 전송 · Shift+Enter로 줄바꿈 · @제미나이 또는 @전체를 부르면 제미나이가 바로 답해요</p>
+    <p class="hint">말풍선을 누르면 답글 · Enter로 전송 · Shift+Enter로 줄바꿈 · @제미나이 또는 @전체를 부르면 제미나이가 바로 답해요</p>
   </footer>
 </div>
 
@@ -274,12 +305,12 @@
 (function(){
   "use strict";
   var PEOPLE = [
-    {name:"준",     role:"대표",            color:"#e11d63", initial:"준"},
-    {name:"피클",   role:"봄이·비서실장",   color:"#65a30d", initial:"피"},
-    {name:"말랑이", role:"Muse·릴스/카피",  color:"#0f766e", initial:"말"},
-    {name:"클로드", role:"개발·블로그초안",  color:"#d97706", initial:"클"},
-    {name:"GPT",    role:"콘티·이미지",      color:"#111827", initial:"G"},
-    {name:"제미나이", role:"실시간·아이디어", color:"#2563eb", initial:"제"}
+    {name:"준",     role:"대표",            color:"#e11d63", initial:"준", img:"/avatars/jun.png"},
+    {name:"피클",   role:"봄이·비서실장",   color:"#65a30d", initial:"피", img:"/avatars/pickle.png"},
+    {name:"말랑이", role:"Muse·릴스/카피",  color:"#0f766e", initial:"말", img:"/avatars/mallang.png"},
+    {name:"클로드", role:"개발·블로그초안",  color:"#d97706", initial:"클", img:"/avatars/claude.png"},
+    {name:"GPT",    role:"콘티·이미지",      color:"#111827", initial:"G",  img:"/avatars/gpt.png"},
+    {name:"제미나이", role:"실시간·아이디어", color:"#2563eb", initial:"제", img:"/avatars/gemini.png"}
   ];
   /* 같은 도메인의 Worker API. 다른 곳에서 열 때는 window.OFFICE_CHAT_API 로 덮어쓰기 */
   var API = (window.OFFICE_CHAT_API || "").replace(/\/$/,"") + "/api";
@@ -302,11 +333,19 @@
   var sending = false;
   var inflight = null;
   var expanded = {};
+  var replyTo = null;   /* 답글 대상 메시지 id */
+  var byId = {};        /* id → 메시지 (인용 표시용) */
   var geminiReady = false;
 
   function personOf(name){
     for (var i=0;i<PEOPLE.length;i++) if (PEOPLE[i].name===name) return PEOPLE[i];
     return {name:name||"?", role:"", color:"#64748b", initial:(name||"?").slice(0,1)};
+  }
+  /* 아바타: 캐릭터 이미지가 있으면 이미지, 못 불러오면 색 + 첫 글자 */
+  function avHtml(p, cls, hidden){
+    return '<span class="av'+(cls?" "+cls:"")+'" style="background:'+p.color+'"'+(hidden?' aria-hidden="true"':"")+'>'
+      + (p.img ? '<img src="'+p.img+'" alt="" loading="lazy" onerror="this.remove()">' : "")
+      + "<i>"+esc(p.initial)+"</i></span>";
   }
   function esc(s){
     return String(s==null?"":s).replace(/[&<>"']/g,function(c){
@@ -343,11 +382,11 @@
 
   /* header: avatars, people, chips, name select */
   $("avatarStack").innerHTML = PEOPLE.map(function(p){
-    return '<span class="av sm" style="background:'+p.color+'">'+esc(p.initial)+"</span>";
+    return avHtml(p,"sm");
   }).join("");
   $("people").innerHTML = PEOPLE.map(function(p){
     return '<button type="button" class="person" data-mention="'+esc(p.name)+'" title="@'+esc(p.name)+' 멘션하기">'
-      + '<span class="av sm" style="background:'+p.color+'">'+esc(p.initial)+"</span>"
+      + avHtml(p,"sm")
       + "<span style='display:block'><b>"+esc(p.name)+"</b><span class='prole'>"+esc(p.role)+"</span></span></button>";
   }).join("");
   $("chips").innerHTML = PEOPLE.map(function(p){
@@ -469,12 +508,19 @@
       var mine = m.name === nameSel.value;
       var long = String(m.text||"").length > 520;
       var isOpen = !!expanded[m.id];
-      html += '<div class="msg'+(mine?" mine":"")+'">'
-        + '<span class="av" style="background:'+p.color+'" aria-hidden="true">'+esc(p.initial)+"</span>"
+      var q = m.reply_to ? byId[m.reply_to] : null;
+      var quote = m.reply_to
+        ? '<button type="button" class="quote" data-goto="'+m.reply_to+'">'
+          + '<b>'+esc(q ? q.name : "이전 메시지")+'</b>'
+          + '<span>'+esc(q ? snippet(q.text) : "불러오지 않은 메시지예요")+'</span></button>'
+        : "";
+      html += '<div class="msg'+(mine?" mine":"")+(m.id===replyTo?" replying":"")+'" id="msg-'+m.id+'" data-id="'+m.id+'">'
+        + avHtml(p,"",true)
         + '<div class="msg-body">'
         +   '<div class="meta"><b style="color:'+p.color+'">'+esc(p.name)+"</b>"
         +     (p.role?'<span class="role">'+esc(p.role)+"</span>":"")+"</div>"
-        +   '<div class="bubble-row"><div class="bubble">'
+        +   '<div class="bubble-row"><div class="bubble" title="눌러서 답글 달기">'
+        +     quote
         +     '<div class="'+(long&&!isOpen?"clamped":"")+'">'+richText(m.text)+"</div>"
         +     (long?'<button type="button" class="more-btn" data-more="'+esc(String(m.id))+'">'+(isOpen?"접기":"더보기")+"</button>":"")
         +   '</div><span class="time">'+esc(fmtTime(m.ts))+"</span></div>"
@@ -482,7 +528,8 @@
     });
     msgEl.innerHTML = html;
     msgEl.querySelectorAll("[data-more]").forEach(function(btn){
-      btn.addEventListener("click",function(){
+      btn.addEventListener("click",function(e){
+        e.stopPropagation();
         var id = btn.getAttribute("data-more");
         expanded[id] = !expanded[id];
         render(true);
@@ -496,6 +543,43 @@
     firstLoad=false;
     updateTyping();
   }
+
+  /* ---------- 답글: 말풍선을 누르면 입력창 위에 인용창 ---------- */
+  function snippet(t){ t = String(t||"").replace(/\s+/g," ").trim(); return t.length>60 ? t.slice(0,60)+"…" : t; }
+  var replyBar = $("replyBar");
+  function setReply(id){
+    var m = id ? byId[id] : null;
+    replyTo = m ? m.id : null;
+    if (m){
+      $("replyName").textContent = m.name+"에게 답글";
+      $("replyText").textContent = snippet(m.text);
+      replyBar.hidden = false;
+      inputEl.focus();
+    } else {
+      replyBar.hidden = true;
+    }
+    msgEl.querySelectorAll(".msg.replying").forEach(function(el){ el.classList.remove("replying"); });
+    if (m){ var el = $("msg-"+m.id); if (el) el.classList.add("replying"); }
+  }
+  $("replyCancel").addEventListener("click",function(){ setReply(null); inputEl.focus(); });
+  function gotoMessage(id){
+    var el = $("msg-"+id);
+    if (!el){ showNotice("원본 메시지가 화면에 없어요.", true); return; }
+    el.scrollIntoView({block:"center", behavior:"smooth"});
+    el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+  }
+  /* 이벤트 위임: 렌더링이 다시 돼도 그대로 동작 */
+  msgEl.addEventListener("click",function(e){
+    var t = e.target;
+    var go = t.closest && t.closest("[data-goto]");
+    if (go){ e.stopPropagation(); gotoMessage(go.getAttribute("data-goto")); return; }
+    if (t.closest("a") || t.closest("[data-more]")) return;
+    if (window.getSelection && String(window.getSelection()).length) return; /* 글자 선택 중이면 무시 */
+    var bubble = t.closest(".bubble");
+    if (!bubble) return;
+    var msg = bubble.closest(".msg");
+    setReply(Number(msg.getAttribute("data-id")));
+  });
 
   /* "제미나이가 입력 중..." — 마지막 @제미나이/@전체 호출 뒤에 제미나이 답이 아직 없으면 표시 */
   function updateTyping(){
@@ -524,7 +608,8 @@
       id: Math.floor(Number(m.id)||0),
       name: String(m.name==null?"":m.name).slice(0,40),
       text: String(m.text==null?"":m.text),
-      ts: Math.floor(Number(m.ts)||0)
+      ts: Math.floor(Number(m.ts)||0),
+      reply_to: m.reply_to==null ? null : Math.floor(Number(m.reply_to)||0) || null
     };
   }
   var unread = 0, baseTitle = document.title;
@@ -533,7 +618,7 @@
     var added = false;
     list.map(normalize).forEach(function(m){
       if (m.id > lastId){
-        messages.push(m); lastId = m.id; added = true;
+        messages.push(m); byId[m.id] = m; lastId = m.id; added = true;
         if (!firstLoad && document.hidden && m.name !== nameSel.value) unread++;
       }
     });
@@ -710,6 +795,7 @@
   }
   inputEl.addEventListener("input",function(){ autoGrow(); updateSend(); });
   inputEl.addEventListener("keydown",function(e){
+    if (e.key==="Escape" && replyTo){ setReply(null); return; }
     if (e.key==="Enter" && !e.shiftKey && !e.isComposing){
       e.preventDefault();
       send();
@@ -729,10 +815,11 @@
     api("/messages",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({name:name,text:text})
+      body:JSON.stringify(replyTo ? {name:name,text:text,reply_to:replyTo} : {name:name,text:text})
     })
       .then(function(data){
         inputEl.value="";
+        setReply(null);
         autoGrow(); updateSend();
         /* 진행 중이던 폴링이 끝난 뒤 한 번 더 받아서 방금 보낸 메시지까지 반영 */
         return poll().then(poll).then(function(){
