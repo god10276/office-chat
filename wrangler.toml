@@ -14,6 +14,12 @@ database_name = "office-chat"
 database_id = "a6c71d8e-228f-41cf-889d-a6886cd780e4"
 migrations_dir = "migrations"
 
+# 미디어 첨부 저장소 (Cloudflare Workers KV 무료: 1GB · 카드 등록 불필요)
+# id 를 비워 두면 다음 `wrangler deploy` 때 office-chat-media 네임스페이스를 자동으로 만들고 연결한다(wrangler 4.45+).
+# 직접 만들고 싶으면: npx wrangler kv namespace create office-chat-media → 나온 id 를 아래에 id = "..." 로 추가.
+[[kv_namespaces]]
+binding = "MEDIA_KV"
+
 # 한국 접속 시 홍콩 엣지에서 Gemini API 호출이 차단되는 문제 방지 (도쿄 고정)
 [placement]
 region = "gcp:asia-northeast1"
