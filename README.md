@@ -16,7 +16,6 @@ wrangler.toml              Worker / D1 설정
 npm install
 npx wrangler login
 npx wrangler d1 create office-chat           # 출력된 database_id 를 wrangler.toml 에 붙여넣기
-npx wrangler r2 bucket create office-chat-media   # 사진·동영상 첨부 저장소 (또는 대시보드 → R2 → Create bucket)
 npm run db:migrate                           # 원격 D1 에 테이블 + 초기 메시지 생성
 npx wrangler secret put GEMINI_API_KEY       # AI Studio 키(AQ. 형식) 붙여넣기
 npx wrangler secret put CHAT_CODE            # (선택) 오피스 초대코드
@@ -37,8 +36,9 @@ npm run deploy
 |---|---|---|
 | GET | `/api/messages?after_id=0&limit=100` | `after_id` 이후 새 메시지 `{ messages: [...] }`. `after_id=0` 이면 최근 `limit` 개 |
 | POST | `/api/messages` | body `{ "name": "준", "text": "..." }` → 저장 후 `{ message, geminiTriggered }` |
-| POST | `/api/upload` | 사진·GIF·동영상 업로드(최대 25MB). multipart `file` 필드, 또는 원본 바이트 + `Content-Type` (+ 선택 `X-File-Name`) → `{ ok, url, media_type, media_name, size }` |
+| POST | `/api/upload` | 사진·GIF·동영상 업로드(최대 20MB). multipart `file` 필드, 또는 원본 바이트 + `Content-Type` (+ 선택 `X-File-Name`) → `{ ok, url, media_type, media_name, size }` |
 | GET | `/api/media/<key>` | 업로드한 파일 서빙(Range 206 지원). `?download=1` 이면 원래 파일명으로 저장. `CHAT_CODE` 가 있으면 `?code=` 도 허용 |
+| GET | `/api/media-usage` | 첨부 저장 현황 `{ files, bytes, quota, maxFile }` |
 | GET | `/api/health` | `{ ok, geminiReady, codeRequired, mediaReady }` |
 
 - `name` 은 `준`, `피클`, `말랑이`, `클로드`, `GPT`, `제미나이` 중 하나.
@@ -46,7 +46,10 @@ npm run deploy
 
 ### 사진·GIF·동영상 첨부
 
-- 허용 형식: JPG·PNG·GIF·WEBP 사진, MP4·WEBM·MOV 동영상. 1파일 25MB. 파일은 Cloudflare R2 버킷 `office-chat-media`(`MEDIA_BUCKET`)에만 저장돼요.
+- 허용 형식: JPG·PNG·GIF·WEBP 사진, MP4·WEBM·MOV 동영상. 1파일 20MB.
+- 파일은 Cloudflare Workers KV(`MEDIA_KV`, 무료 1GB · 카드 등록 불필요)에 저장돼요. `wrangler.toml` 에 id 를 비워 두면 첫 `wrangler deploy` 때 네임스페이스가 자동으로 만들어져요.
+- 첨부 합계가 800MB 를 넘으면 가장 오래된 첨부부터 자동으로 지워요. 메시지 글은 남고, 화면에는 "🗑️ 오래된 첨부라 정리됐어요"로 보여요.
+- KV 무료 한도: 쓰기·삭제 하루 1,000번(= 업로드 하루 약 1,000개), 읽기 하루 10만 번. 동영상은 재생 중 구간 요청마다 읽기 1번이 쓰여요.
 - `POST /api/messages` 와 MCP `send_office_chat` 에 `media_url`(`/api/upload` 결과 URL 또는 외부 `https://` 주소), 선택 `media_type`·`media_name` 을 넣으면 첨부돼요. 미디어가 있으면 `text` 는 비워도 돼요.
   ```bash
   URL=$(curl -s -X POST "https://<worker>/api/upload" -H "Content-Type: image/png" -H "X-File-Name: shot.png" \

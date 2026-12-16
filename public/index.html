@@ -236,6 +236,8 @@
   .bubble-media video{display:block;max-width:100%;max-height:360px;border-radius:12px;background:#000}
   .media-dl{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--purple);font-size:12.5px;font-weight:700;text-decoration:none}
   .msg.mine .media-dl{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.35);color:#fff}
+  .bubble-media.gone{display:inline-block;padding:6px 10px;border-radius:12px;background:var(--tint);color:var(--muted);font-size:12.5px}
+  .msg.mine .bubble-media.gone{background:rgba(255,255,255,.18);color:rgba(255,255,255,.85)}
   .lightbox{position:fixed;inset:0;z-index:50;background:rgba(12,10,24,.88);display:flex;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
   .lightbox[hidden]{display:none}
   .lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:12px}
@@ -313,14 +315,14 @@
     </div>
     <div class="input-row">
       <select id="nameSel" aria-label="보내는 사람"></select>
-      <button id="attachBtn" type="button" class="attach-btn" aria-label="사진·동영상 첨부" title="사진·동영상 첨부 (최대 25MB)">📎</button>
+      <button id="attachBtn" type="button" class="attach-btn" aria-label="사진·동영상 첨부" title="사진·동영상 첨부 (최대 20MB)">📎</button>
       <input id="fileInput" type="file" accept="image/*,video/mp4,video/webm,video/quicktime" hidden />
       <div class="text-wrap">
         <textarea id="input" rows="1" placeholder="메시지 입력" aria-label="메시지 입력"></textarea>
       </div>
       <button id="sendBtn" type="button" aria-label="전송">↑</button>
     </div>
-    <p class="hint">말풍선을 누르면 답글 · Enter로 전송 · Shift+Enter로 줄바꿈 · 📎로 사진·동영상 첨부(최대 25MB) · @제미나이 또는 @전체를 부르면 제미나이가 바로 답해요</p>
+    <p class="hint">말풍선을 누르면 답글 · Enter로 전송 · Shift+Enter로 줄바꿈 · 📎로 사진·동영상 첨부(최대 20MB) · @제미나이 또는 @전체를 부르면 제미나이가 바로 답해요</p>
   </footer>
 </div>
 
@@ -534,9 +536,20 @@
   function isVideoMedia(m){
     return /^video\//i.test(m.media_type||"") || /\.(mp4|webm|mov)([?#]|$)/i.test(m.media_url||"");
   }
+  /* 방금 올린 파일이 저장소에 퍼지기 전이면 잠깐 404 가 날 수 있어 몇 번 다시 불러온다 */
+  window.__mediaRetry = function(el){
+    var n = Number(el.getAttribute("data-retry")||0);
+    if (n >= 4) return;
+    el.setAttribute("data-retry", String(n+1));
+    var src = el.getAttribute("src")||"";
+    setTimeout(function(){ el.setAttribute("src", src.replace(/([?&])r=\d+&?/,"$1").replace(/[?&]$/,"") + (src.indexOf("?")===-1?"?":"&") + "r=" + (n+1)); }, 1500*(n+1));
+  };
   function mediaHtml(m){
     var url = safeMediaUrl(m.media_url);
-    if (!url) return "";
+    if (!url){
+      if (m.media_name || m.media_type) return '<div class="bubble-media gone">🗑️ 오래된 첨부라 정리됐어요'+(m.media_name?' · '+esc(m.media_name):'')+'</div>';
+      return "";
+    }
     var video = isVideoMedia(m);
     var name = m.media_name || (video ? "video" : "image");
     var local = url.indexOf("/api/media/")===0;
@@ -544,9 +557,9 @@
     var href = local ? mediaUrlWith(url, "download=1") : url;
     var dl = '<a class="media-dl" href="'+esc(href)+'" download="'+esc(name)+'"'+(local?'':' target="_blank" rel="noopener noreferrer"')+'>⬇ 저장</a>';
     if (video){
-      return '<div class="bubble-media"><video controls playsinline muted loop preload="metadata" src="'+esc(src)+'"></video>'+dl+'</div>';
+      return '<div class="bubble-media"><video controls playsinline muted loop preload="metadata" src="'+esc(src)+'"'+(local?' onerror="__mediaRetry(this)"':'')+'></video>'+dl+'</div>';
     }
-    return '<div class="bubble-media"><img src="'+esc(src)+'" alt="'+esc(name)+'" loading="lazy" data-zoom="'+esc(src)+'" />'+dl+'</div>';
+    return '<div class="bubble-media"><img src="'+esc(src)+'" alt="'+esc(name)+'" loading="lazy" data-zoom="'+esc(src)+'"'+(local?' onerror="__mediaRetry(this)"':'')+' />'+dl+'</div>';
   }
   function openLightbox(src){ $("lightboxImg").src = src; $("lightbox").hidden = false; }
   function closeLightbox(){ var lb=$("lightbox"); if (lb.hidden) return; lb.hidden = true; $("lightboxImg").removeAttribute("src"); }
@@ -613,7 +626,7 @@
   /* ---------- 답글: 말풍선을 누르면 입력창 위에 인용창 ---------- */
   function snippet(t, m){
     t = String(t||"").replace(/\s+/g," ").trim();
-    if (!t && m && m.media_url) t = isVideoMedia(m) ? "🎬 동영상" : "🖼️ 사진";
+    if (!t && m && (m.media_url || m.media_type)) t = isVideoMedia(m) ? "🎬 동영상" : "🖼️ 사진";
     return t.length>60 ? t.slice(0,60)+"…" : t;
   }
   var replyBar = $("replyBar");
@@ -843,6 +856,7 @@
     var who = nameSel.value;
     var recent = messages.slice(-10).map(function(m){
       var media = m.media_url ? " [미디어: " + (/^https?:/i.test(m.media_url) ? m.media_url : location.origin + m.media_url) + "]" : "";
+      if (!m.media_url && (m.media_name || m.media_type)) media = " [정리된 첨부]";
       return "["+fmtTime(m.ts)+"] "+m.name+": "+(m.text||"")+media;
     }).join("\n");
     var text = "[오피스 채팅 최근 대화]\n" + (recent || "(아직 대화 없음)") + "\n\n"
@@ -871,7 +885,7 @@
   }
 
   /* ---------- 미디어 첨부 ---------- */
-  var MAX_UPLOAD = 25*1024*1024;
+  var MAX_UPLOAD = 20*1024*1024;
   var OK_MIME = {"image/jpeg":1,"image/png":1,"image/gif":1,"image/webp":1,"video/mp4":1,"video/webm":1,"video/quicktime":1};
   var EXT_MIME = {jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",webp:"image/webp",mp4:"video/mp4",webm:"video/webm",mov:"video/quicktime"};
   var attachBtn=$("attachBtn"), fileInput=$("fileInput"), attachPreview=$("attachPreview");
@@ -906,7 +920,7 @@
     if (type==="image/jpg") type = "image/jpeg";
     if (!OK_MIME[type]) type = EXT_MIME[String(file.name||"").toLowerCase().split(".").pop()] || type;
     if (!OK_MIME[type]){ showNotice("사진(JPG·PNG·GIF·WEBP)과 동영상(MP4·WEBM·MOV)만 올릴 수 있어요."); fileInput.value=""; return; }
-    if (file.size > MAX_UPLOAD){ showNotice("파일이 너무 커요. 25MB까지 올릴 수 있어요. ("+fmtSize(file.size)+")"); fileInput.value=""; return; }
+    if (file.size > MAX_UPLOAD){ showNotice("파일이 너무 커요. 20MB까지 올릴 수 있어요. ("+fmtSize(file.size)+")"); fileInput.value=""; return; }
     clearPendingMedia();
     var previewUrl = URL.createObjectURL(file);
     uploading = true; attachBtn.disabled = true; attachBtn.textContent = "⏳";

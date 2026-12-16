@@ -27,7 +27,7 @@ export default {
 
     try {
       if (url.pathname === "/api/health" && request.method === "GET") {
-        return json({ ok: true, geminiReady: !!env.GEMINI_API_KEY, codeRequired: !!env.CHAT_CODE, mediaReady: !!env.MEDIA_BUCKET, lastGeminiStatus });
+        return json({ ok: true, geminiReady: !!env.GEMINI_API_KEY, codeRequired: !!env.CHAT_CODE, mediaReady: !!env.MEDIA_KV, lastGeminiStatus });
       }
       // <img>·<video> 는 X-Chat-Code 헤더를 못 보내므로 미디어 서빙만 ?code= 도 허용한다.
       if (url.pathname.startsWith(MEDIA_PREFIX) && (request.method === "GET" || request.method === "HEAD")) {
@@ -36,7 +36,8 @@ export default {
       }
       if (!checkCode(request, env)) return json({ error: "오피스 코드가 필요해요." }, 401);
 
-      if (url.pathname === "/api/upload" && request.method === "POST") return handleUpload(request, env);
+      if (url.pathname === "/api/upload" && request.method === "POST") return handleUpload(request, env, ctx);
+      if (url.pathname === "/api/media-usage" && request.method === "GET") return mediaUsage(env);
 
       if (url.pathname === "/api/messages" && request.method === "GET") return listMessages(url, env);
       if (url.pathname === "/api/messages" && request.method === "POST") return postMessage(request, env, ctx);
@@ -69,16 +70,92 @@ function checkCode(request, env, queryCode) {
   return request.headers.get("X-Chat-Code") === env.CHAT_CODE || (queryCode != null && queryCode === env.CHAT_CODE);
 }
 
-// ---------- 미디어 (이미지·GIF·동영상, Cloudflare R2) ----------
+// ---------- 미디어 (이미지·GIF·동영상, Cloudflare Workers KV) ----------
+// KV 무료 한도: 저장 1GB, 값 하나 25MiB, 쓰기·삭제 하루 1,000번, 읽기 하루 10만 번 (카드 등록 불필요).
 const MEDIA_PREFIX = "/api/media/";
-const MAX_UPLOAD = 25 * 1024 * 1024;
+const MAX_UPLOAD = 20 * 1024 * 1024;              // 1파일 20MB
+const MEDIA_QUOTA = 800 * 1024 * 1024;            // 첨부 합계가 800MB 를 넘으면 오래된 것부터 정리
 const MIME_EXT = {
   "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp",
   "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
 };
 const MEDIA_KEY_RE = /^[0-9a-f-]{36}\.(jpg|png|gif|webp|mp4|webm|mov)$/i;
 const MEDIA_COLS = "id, name, text, ts, reply_to, media_url, media_type, media_name";
-const NO_R2 = "미디어 저장소(R2)가 아직 연결되지 않았어요.";
+const NO_KV = "미디어 저장소(KV)가 아직 연결되지 않았어요.";
+const TOO_BIG = "파일은 20MB까지 올릴 수 있어요.";
+
+// 올린 파일 목록(용량 합계·오래된 순 정리용). 메시지 테이블과 따로 둔다.
+let mediaTableReady = false;
+async function ensureMediaTable(env) {
+  if (mediaTableReady) return;
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS media_files (
+      key TEXT PRIMARY KEY, size INTEGER NOT NULL, media_type TEXT, media_name TEXT, created_at INTEGER NOT NULL)`),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS media_files_created ON media_files (created_at)"),
+  ]);
+  mediaTableReady = true;
+}
+
+async function mediaTotal(env) {
+  const row = await env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS total, COUNT(*) AS n FROM media_files").first();
+  return { total: Number(row && row.total || 0), count: Number(row && row.n || 0) };
+}
+
+// 합계가 MEDIA_QUOTA 를 넘으면 가장 오래된 첨부부터 KV 에서 지운다.
+// 메시지(텍스트)는 그대로 두고 media_url 만 비워서, 화면에는 "정리된 첨부"로 보인다.
+export async function pruneMedia(env, quota = Number(env.MEDIA_QUOTA_BYTES) || MEDIA_QUOTA) {
+  await ensureMediaTable(env);
+  await ensureMediaColumns(env);
+  let { total } = await mediaTotal(env);
+  const removed = [];
+  while (total > quota) {
+    const { results } = await env.DB.prepare("SELECT key, size FROM media_files ORDER BY created_at ASC, rowid ASC LIMIT 20").all();
+    if (!results || !results.length) break;
+    for (const f of results) {
+      if (total <= quota) break;
+      await env.MEDIA_KV.delete(f.key);
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM media_files WHERE key = ?").bind(f.key),
+        env.DB.prepare("UPDATE messages SET media_url = NULL WHERE media_url = ?").bind(MEDIA_PREFIX + f.key),
+      ]);
+      total -= Number(f.size) || 0;
+      removed.push(f.key);
+    }
+  }
+  if (removed.length) console.log("media pruned", removed.length, "files; total now", total);
+  return removed;
+}
+
+async function mediaUsage(env) {
+  if (!env.MEDIA_KV) return json({ error: NO_KV }, 503);
+  await ensureMediaTable(env);
+  const { total, count } = await mediaTotal(env);
+  return json({ ok: true, files: count, bytes: total, quota: Number(env.MEDIA_QUOTA_BYTES) || MEDIA_QUOTA, maxFile: MAX_UPLOAD });
+}
+
+// KV 메타데이터는 1024바이트까지라 파일명을 그 안으로 줄인다.
+function kvMeta(name, mime, size) {
+  let n = String(name);
+  while (n.length && new TextEncoder().encode(JSON.stringify({ name: n, type: mime, size })).length > 900) n = n.slice(0, -1);
+  return { name: n || "media", type: mime, size };
+}
+
+// "bytes=a-b" / "bytes=a-" / "bytes=-n" → { start, end } (포함), 형식이 틀리면 null, 범위 밖이면 "bad"
+export function parseRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header || "").trim());
+  if (!m || (m[1] === "" && m[2] === "")) return null;
+  let start, end;
+  if (m[1] === "") {
+    const n = Number(m[2]);
+    if (!n) return "bad";
+    start = Math.max(0, size - n); end = size - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
+  }
+  if (start >= size || start > end) return "bad";
+  return { start, end };
+}
 
 // D1 은 ADD COLUMN IF NOT EXISTS 가 없어서, 없는 컬럼만 골라 붙인다 (migrations/0003_media.sql 과 같음).
 let mediaColumnsReady = false;
@@ -133,13 +210,13 @@ export function parseMedia(src) {
   const givenType = String(src && src.media_type || "").trim().toLowerCase().slice(0, 60);
   const mediaType = givenType && /^(image|video)\/[a-z0-9.+-]+$/.test(givenType) ? givenType : guessMediaType(rawUrl);
   const mediaName = cleanFileName(src && src.media_name, guessMediaName(rawUrl));
-  return { media: { media_url: rawUrl, media_type: mediaType, media_name: mediaName } };
+  return { media: { media_url: rawUrl, media_type: mediaType, media_name: mediaName, named: !!String(src && src.media_name || "").trim() } };
 }
 
-async function handleUpload(request, env) {
-  if (!env.MEDIA_BUCKET) return json({ error: NO_R2 }, 503);
+async function handleUpload(request, env, ctx) {
+  if (!env.MEDIA_KV) return json({ error: NO_KV }, 503);
   const len = Number(request.headers.get("Content-Length") || 0);
-  if (len > MAX_UPLOAD + 100 * 1024) return json({ error: "파일은 25MB까지 올릴 수 있어요." }, 413);
+  if (len > MAX_UPLOAD + 100 * 1024) return json({ error: TOO_BIG }, 413);
 
   const ct = cleanMime(request.headers.get("Content-Type"));
   let buf, filename = "", mime = "";
@@ -162,53 +239,64 @@ async function handleUpload(request, env) {
   const ext = MIME_EXT[mime];
   if (!ext) return json({ error: "지원하지 않는 형식이에요. (JPG·PNG·GIF·WEBP 사진 / MP4·WEBM·MOV 동영상)" }, 415);
   if (!buf || !buf.byteLength) return json({ error: "빈 파일이에요." }, 400);
-  if (buf.byteLength > MAX_UPLOAD) return json({ error: "파일은 25MB까지 올릴 수 있어요." }, 413);
+  if (buf.byteLength > MAX_UPLOAD) return json({ error: TOO_BIG }, 413);
 
   const mediaName = cleanFileName(filename, "media." + ext);
   const key = crypto.randomUUID() + "." + ext;
-  await env.MEDIA_BUCKET.put(key, buf, {
-    httpMetadata: { contentType: mime },
-    customMetadata: { name: mediaName },
-  });
+  await ensureMediaTable(env);
+  try {
+    await env.MEDIA_KV.put(key, buf, { metadata: kvMeta(mediaName, mime, buf.byteLength) });
+  } catch (err) {
+    console.error("kv put failed", err);
+    return json({ error: "저장소에 올리지 못했어요. (KV 무료 한도: 하루 쓰기 1,000번) 잠시 뒤 다시 시도해 주세요." }, 507);
+  }
+  await env.DB.prepare("INSERT INTO media_files (key, size, media_type, media_name, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(key, buf.byteLength, mime, mediaName, Date.now()).run();
+  // 800MB 를 넘었으면 오래된 첨부 정리 (응답은 기다리지 않음)
+  const prune = pruneMedia(env).catch((err) => console.error("media prune failed", err));
+  if (ctx) ctx.waitUntil(prune); else await prune;
   return json({ ok: true, url: MEDIA_PREFIX + key, media_type: mime, media_name: mediaName, size: buf.byteLength }, 201);
 }
 
 async function serveMedia(request, url, env) {
-  if (!env.MEDIA_BUCKET) return json({ error: NO_R2 }, 503);
+  if (!env.MEDIA_KV) return json({ error: NO_KV }, 503);
   let key;
   try { key = decodeURIComponent(url.pathname.slice(MEDIA_PREFIX.length)); } catch { return json({ error: "not found" }, 404); }
   if (!MEDIA_KEY_RE.test(key)) return json({ error: "not found" }, 404);
-  const hasRange = request.headers.has("Range");
-  const obj = await env.MEDIA_BUCKET.get(key, hasRange ? { range: request.headers } : undefined);
-  if (!obj) return json({ error: "not found" }, 404);
+  const { value, metadata } = await env.MEDIA_KV.getWithMetadata(key, { type: "arrayBuffer", cacheTtl: 86400 });
+  if (!value) return json({ error: "not found" }, 404);
+  const meta = metadata || {};
+  const size = value.byteLength;
 
   const headers = new Headers();
-  obj.writeHttpMetadata(headers); // Content-Type
-  if (!headers.get("Content-Type")) headers.set("Content-Type", "application/octet-stream");
-  headers.set("ETag", obj.httpEtag);
+  headers.set("Content-Type", meta.type || mimeFromName(key) || "application/octet-stream");
+  headers.set("ETag", `"${key}"`);
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
   headers.set("Accept-Ranges", "bytes");
   headers.set("Access-Control-Allow-Origin", "*");
   headers.set("X-Content-Type-Options", "nosniff");
 
   if (url.searchParams.get("download") === "1") {
-    const name = (obj.customMetadata && obj.customMetadata.name) || key;
+    const name = meta.name || key;
     const safe = String(name).replace(/[\x00-\x1f\x7f"]/g, "_");
     const ascii = safe.replace(/[^\x20-\x7E]/g, "_");
     headers.set("Content-Disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safe)}`);
   }
-  const body = request.method === "HEAD" ? null : obj.body;
-  if (hasRange && obj.range) {
-    const r = obj.range;
-    let offset = 0, length = obj.size;
-    if ("suffix" in r && r.suffix != null) { length = Math.min(r.suffix, obj.size); offset = obj.size - length; }
-    else { offset = r.offset || 0; length = r.length != null ? r.length : obj.size - offset; }
-    headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${obj.size}`);
-    headers.set("Content-Length", String(length));
-    return new Response(body, { status: 206, headers });
+  // 아이폰 사파리 <video> 는 Range(206) 응답이 있어야 재생된다. KV 는 통째로 읽고 필요한 구간만 잘라 보낸다.
+  const range = request.headers.has("Range") ? parseRange(request.headers.get("Range"), size) : null;
+  if (range === "bad") {
+    headers.set("Content-Range", `bytes */${size}`);
+    return new Response(null, { status: 416, headers });
   }
-  headers.set("Content-Length", String(obj.size));
-  return new Response(body, { status: 200, headers });
+  const isHead = request.method === "HEAD";
+  if (range) {
+    const length = range.end - range.start + 1;
+    headers.set("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
+    headers.set("Content-Length", String(length));
+    return new Response(isHead ? null : new Uint8Array(value, range.start, length), { status: 206, headers });
+  }
+  headers.set("Content-Length", String(size));
+  return new Response(isHead ? null : value, { status: 200, headers });
 }
 
 async function listMessages(url, env) {
@@ -256,6 +344,13 @@ async function insertMessage(env, name, text, replyTo, ctx, media) {
   await ensureMediaColumns(env);
   const ts = Math.floor(Date.now() / 1000);
   const m = media || {};
+  // 직접 올린 파일인데 이름·형식을 안 넘겼으면 업로드 때 기록해 둔 원래 파일명을 쓴다.
+  if (m.media_url && m.media_url.startsWith(MEDIA_PREFIX) && !m.named && env.MEDIA_KV) {
+    await ensureMediaTable(env);
+    const f = await env.DB.prepare("SELECT media_type, media_name FROM media_files WHERE key = ?")
+      .bind(m.media_url.slice(MEDIA_PREFIX.length)).first();
+    if (f) { m.media_name = f.media_name || m.media_name; m.media_type = f.media_type || m.media_type; }
+  }
   const row = await env.DB.prepare(
     `INSERT INTO messages (name, text, ts, reply_to, media_url, media_type, media_name)
      VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING ${MEDIA_COLS}`
