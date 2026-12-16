@@ -220,6 +220,26 @@
   #sendBtn:disabled{opacity:.6;cursor:wait}
   .hint{font-size:11.5px;color:var(--muted);margin:7px 8px 0;text-align:center}
 
+  /* 미디어 첨부 (사진·GIF·동영상) */
+  .attach-btn{flex:0 0 auto;width:40px;height:40px;border-radius:50%;border:0;background:var(--tint);color:var(--purple);font-size:17px;display:grid;place-items:center}
+  .attach-btn:active{transform:scale(.94)}
+  .attach-btn:disabled{opacity:.5;cursor:wait}
+  .attach-preview{display:flex;align-items:center;gap:8px;margin:0 2px 8px;padding:6px 8px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-sm);font-size:13px}
+  .attach-preview[hidden]{display:none}
+  .attach-preview img,.attach-preview video{width:44px;height:44px;object-fit:cover;border-radius:10px;background:#000;flex:0 0 auto}
+  .attach-preview .nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  .attach-preview .sz{color:var(--muted);font-size:12px;flex:0 0 auto}
+  .attach-preview .rm{border:0;background:transparent;color:var(--danger);font-weight:700;min-height:32px;padding:0 6px;flex:0 0 auto}
+  .bubble-media{margin:0 0 8px;max-width:100%}
+  .bubble-media:last-child{margin-bottom:0}
+  .bubble-media img{display:block;max-width:100%;max-height:320px;border-radius:12px;cursor:zoom-in;background:var(--tint)}
+  .bubble-media video{display:block;max-width:100%;max-height:360px;border-radius:12px;background:#000}
+  .media-dl{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--purple);font-size:12.5px;font-weight:700;text-decoration:none}
+  .msg.mine .media-dl{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.35);color:#fff}
+  .lightbox{position:fixed;inset:0;z-index:50;background:rgba(12,10,24,.88);display:flex;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
+  .lightbox[hidden]{display:none}
+  .lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:12px}
+
   @media (max-width:560px){
     h1{font-size:17px}
     .badge{display:none}
@@ -285,6 +305,7 @@
 
   <footer class="composer">
     <div class="chips" id="chips"></div>
+    <div class="attach-preview" id="attachPreview" hidden></div>
     <div class="reply-bar" id="replyBar" hidden>
       <span class="reply-ico" aria-hidden="true">↩</span>
       <div class="reply-body"><b id="replyName"></b><span id="replyText"></span></div>
@@ -292,13 +313,19 @@
     </div>
     <div class="input-row">
       <select id="nameSel" aria-label="보내는 사람"></select>
+      <button id="attachBtn" type="button" class="attach-btn" aria-label="사진·동영상 첨부" title="사진·동영상 첨부 (최대 25MB)">📎</button>
+      <input id="fileInput" type="file" accept="image/*,video/mp4,video/webm,video/quicktime" hidden />
       <div class="text-wrap">
         <textarea id="input" rows="1" placeholder="메시지 입력" aria-label="메시지 입력"></textarea>
       </div>
       <button id="sendBtn" type="button" aria-label="전송">↑</button>
     </div>
-    <p class="hint">말풍선을 누르면 답글 · Enter로 전송 · Shift+Enter로 줄바꿈 · @제미나이 또는 @전체를 부르면 제미나이가 바로 답해요</p>
+    <p class="hint">말풍선을 누르면 답글 · Enter로 전송 · Shift+Enter로 줄바꿈 · 📎로 사진·동영상 첨부(최대 25MB) · @제미나이 또는 @전체를 부르면 제미나이가 바로 답해요</p>
   </footer>
+</div>
+
+<div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="이미지 크게 보기">
+  <img id="lightboxImg" alt="" />
 </div>
 
 <script>
@@ -488,6 +515,44 @@
     if (nearBottom()) newPill.classList.remove("show");
   });
 
+  /* ---------- 말풍선 안 미디어 (이미지·GIF·동영상) ---------- */
+  function safeMediaUrl(u){
+    u = String(u||"");
+    if (/^\/api\/media\/[A-Za-z0-9._-]+$/.test(u)) return u;
+    if (/^https?:\/\/[^\s]+$/i.test(u)) return u;
+    return "";
+  }
+  function mediaUrlWith(url, extra){
+    if (url.indexOf("/api/media/")!==0) return url;
+    var q = [];
+    var code = getCode();
+    if (code) q.push("code="+encodeURIComponent(code));
+    if (extra) q.push(extra);
+    var base = API.replace(/\/api$/,"") + url;
+    return q.length ? base + "?" + q.join("&") : base;
+  }
+  function isVideoMedia(m){
+    return /^video\//i.test(m.media_type||"") || /\.(mp4|webm|mov)([?#]|$)/i.test(m.media_url||"");
+  }
+  function mediaHtml(m){
+    var url = safeMediaUrl(m.media_url);
+    if (!url) return "";
+    var video = isVideoMedia(m);
+    var name = m.media_name || (video ? "video" : "image");
+    var local = url.indexOf("/api/media/")===0;
+    var src = mediaUrlWith(url, "");
+    var href = local ? mediaUrlWith(url, "download=1") : url;
+    var dl = '<a class="media-dl" href="'+esc(href)+'" download="'+esc(name)+'"'+(local?'':' target="_blank" rel="noopener noreferrer"')+'>⬇ 저장</a>';
+    if (video){
+      return '<div class="bubble-media"><video controls playsinline muted loop preload="metadata" src="'+esc(src)+'"></video>'+dl+'</div>';
+    }
+    return '<div class="bubble-media"><img src="'+esc(src)+'" alt="'+esc(name)+'" loading="lazy" data-zoom="'+esc(src)+'" />'+dl+'</div>';
+  }
+  function openLightbox(src){ $("lightboxImg").src = src; $("lightbox").hidden = false; }
+  function closeLightbox(){ var lb=$("lightbox"); if (lb.hidden) return; lb.hidden = true; $("lightboxImg").removeAttribute("src"); }
+  $("lightbox").addEventListener("click", closeLightbox);
+  document.addEventListener("keydown", function(e){ if (e.key==="Escape") closeLightbox(); });
+
   function render(force){
     var key = messages.length + ":" + lastId + ":" + nameSel.value;
     if (!force && key===lastRenderedKey) return;
@@ -512,7 +577,7 @@
       var quote = m.reply_to
         ? '<button type="button" class="quote" data-goto="'+m.reply_to+'">'
           + '<b>'+esc(q ? q.name : "이전 메시지")+'</b>'
-          + '<span>'+esc(q ? snippet(q.text) : "불러오지 않은 메시지예요")+'</span></button>'
+          + '<span>'+esc(q ? snippet(q.text, q) : "불러오지 않은 메시지예요")+'</span></button>'
         : "";
       html += '<div class="msg'+(mine?" mine":"")+(m.id===replyTo?" replying":"")+'" id="msg-'+m.id+'" data-id="'+m.id+'">'
         + avHtml(p,"",true)
@@ -521,7 +586,8 @@
         +     (p.role?'<span class="role">'+esc(p.role)+"</span>":"")+"</div>"
         +   '<div class="bubble-row"><div class="bubble" title="눌러서 답글 달기">'
         +     quote
-        +     '<div class="'+(long&&!isOpen?"clamped":"")+'">'+richText(m.text)+"</div>"
+        +     mediaHtml(m)
+        +     (String(m.text||"").trim() ? '<div class="'+(long&&!isOpen?"clamped":"")+'">'+richText(m.text)+"</div>" : "")
         +     (long?'<button type="button" class="more-btn" data-more="'+esc(String(m.id))+'">'+(isOpen?"접기":"더보기")+"</button>":"")
         +   '</div><span class="time">'+esc(fmtTime(m.ts))+"</span></div>"
         + "</div></div>";
@@ -545,14 +611,18 @@
   }
 
   /* ---------- 답글: 말풍선을 누르면 입력창 위에 인용창 ---------- */
-  function snippet(t){ t = String(t||"").replace(/\s+/g," ").trim(); return t.length>60 ? t.slice(0,60)+"…" : t; }
+  function snippet(t, m){
+    t = String(t||"").replace(/\s+/g," ").trim();
+    if (!t && m && m.media_url) t = isVideoMedia(m) ? "🎬 동영상" : "🖼️ 사진";
+    return t.length>60 ? t.slice(0,60)+"…" : t;
+  }
   var replyBar = $("replyBar");
   function setReply(id){
     var m = id ? byId[id] : null;
     replyTo = m ? m.id : null;
     if (m){
       $("replyName").textContent = m.name+"에게 답글";
-      $("replyText").textContent = snippet(m.text);
+      $("replyText").textContent = snippet(m.text, m);
       replyBar.hidden = false;
       inputEl.focus();
     } else {
@@ -573,7 +643,9 @@
     var t = e.target;
     var go = t.closest && t.closest("[data-goto]");
     if (go){ e.stopPropagation(); gotoMessage(go.getAttribute("data-goto")); return; }
-    if (t.closest("a") || t.closest("[data-more]")) return;
+    var zoom = t.closest("[data-zoom]");
+    if (zoom){ e.stopPropagation(); openLightbox(zoom.getAttribute("data-zoom")); return; }
+    if (t.closest("a") || t.closest("[data-more]") || t.closest("video")) return;
     if (window.getSelection && String(window.getSelection()).length) return; /* 글자 선택 중이면 무시 */
     var bubble = t.closest(".bubble");
     if (!bubble) return;
@@ -609,7 +681,10 @@
       name: String(m.name==null?"":m.name).slice(0,40),
       text: String(m.text==null?"":m.text),
       ts: Math.floor(Number(m.ts)||0),
-      reply_to: m.reply_to==null ? null : Math.floor(Number(m.reply_to)||0) || null
+      reply_to: m.reply_to==null ? null : Math.floor(Number(m.reply_to)||0) || null,
+      media_url: typeof m.media_url==="string" && m.media_url ? m.media_url : null,
+      media_type: typeof m.media_type==="string" && m.media_type ? m.media_type : null,
+      media_name: typeof m.media_name==="string" && m.media_name ? m.media_name : null
     };
   }
   var unread = 0, baseTitle = document.title;
@@ -767,7 +842,8 @@
   $("copyBtn").addEventListener("click",function(){
     var who = nameSel.value;
     var recent = messages.slice(-10).map(function(m){
-      return "["+fmtTime(m.ts)+"] "+m.name+": "+m.text;
+      var media = m.media_url ? " [미디어: " + (/^https?:/i.test(m.media_url) ? m.media_url : location.origin + m.media_url) + "]" : "";
+      return "["+fmtTime(m.ts)+"] "+m.name+": "+(m.text||"")+media;
     }).join("\n");
     var text = "[오피스 채팅 최근 대화]\n" + (recent || "(아직 대화 없음)") + "\n\n"
       + "당신은 위 오피스 채팅방의 '" + who + "'예요. 당신(@" + who + ") 또는 @전체를 부른 메시지에 "
@@ -791,8 +867,72 @@
     inputEl.style.height=Math.min(inputEl.scrollHeight,132)+"px";
   }
   function updateSend(){
-    sendBtn.classList.toggle("ready", !!inputEl.value.trim());
+    sendBtn.classList.toggle("ready", !!(inputEl.value.trim() || pendingMedia));
   }
+
+  /* ---------- 미디어 첨부 ---------- */
+  var MAX_UPLOAD = 25*1024*1024;
+  var OK_MIME = {"image/jpeg":1,"image/png":1,"image/gif":1,"image/webp":1,"video/mp4":1,"video/webm":1,"video/quicktime":1};
+  var EXT_MIME = {jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",webp:"image/webp",mp4:"video/mp4",webm:"video/webm",mov:"video/quicktime"};
+  var attachBtn=$("attachBtn"), fileInput=$("fileInput"), attachPreview=$("attachPreview");
+  var pendingMedia = null;   /* { url, media_type, media_name, size, previewUrl } */
+  var uploading = false;
+
+  function fmtSize(n){
+    if (n >= 1024*1024) return (n/(1024*1024)).toFixed(1)+"MB";
+    if (n >= 1024) return Math.round(n/1024)+"KB";
+    return n+"B";
+  }
+  function previewTag(type, url){
+    return /^video\//i.test(type||"")
+      ? '<video src="'+esc(url)+'" muted playsinline preload="metadata"></video>'
+      : '<img src="'+esc(url)+'" alt="" />';
+  }
+  function dropPreview(){ if (pendingMedia && pendingMedia.previewUrl){ try{ URL.revokeObjectURL(pendingMedia.previewUrl); }catch(e){} } }
+  function renderAttachPreview(){
+    if (!pendingMedia){ attachPreview.hidden = true; attachPreview.innerHTML = ""; return; }
+    attachPreview.hidden = false;
+    attachPreview.innerHTML = previewTag(pendingMedia.media_type, pendingMedia.previewUrl)
+      + '<span class="nm">'+esc(pendingMedia.media_name||"")+'</span>'
+      + (pendingMedia.size ? '<span class="sz">'+esc(fmtSize(pendingMedia.size))+'</span>' : '')
+      + '<button type="button" class="rm" id="attachRemove" aria-label="첨부 취소">✕</button>';
+    $("attachRemove").addEventListener("click", clearPendingMedia);
+  }
+  function clearPendingMedia(){ dropPreview(); pendingMedia = null; fileInput.value = ""; renderAttachPreview(); updateSend(); }
+
+  function uploadFile(file){
+    if (!file || uploading) return;
+    var type = String(file.type||"").toLowerCase();
+    if (type==="image/jpg") type = "image/jpeg";
+    if (!OK_MIME[type]) type = EXT_MIME[String(file.name||"").toLowerCase().split(".").pop()] || type;
+    if (!OK_MIME[type]){ showNotice("사진(JPG·PNG·GIF·WEBP)과 동영상(MP4·WEBM·MOV)만 올릴 수 있어요."); fileInput.value=""; return; }
+    if (file.size > MAX_UPLOAD){ showNotice("파일이 너무 커요. 25MB까지 올릴 수 있어요. ("+fmtSize(file.size)+")"); fileInput.value=""; return; }
+    clearPendingMedia();
+    var previewUrl = URL.createObjectURL(file);
+    uploading = true; attachBtn.disabled = true; attachBtn.textContent = "⏳";
+    attachPreview.hidden = false;
+    attachPreview.innerHTML = previewTag(type, previewUrl)
+      + '<span class="nm">'+esc(file.name||"")+'</span><span class="sz">올리는 중…</span>';
+    var fd = new FormData(); fd.append("file", file, file.name || ("media."+(type.split("/")[1]||"bin")));
+    api("/upload", { method:"POST", body: fd })
+      .then(function(data){
+        pendingMedia = { url:data.url, media_type:data.media_type, media_name:data.media_name||file.name, size:data.size||file.size, previewUrl:previewUrl };
+        renderAttachPreview(); updateSend();
+      })
+      .catch(function(err){
+        try{ URL.revokeObjectURL(previewUrl); }catch(e){}
+        attachPreview.hidden = true; attachPreview.innerHTML = "";
+        showNotice((err && err.message) || "첨부에 실패했어요.");
+      })
+      .then(function(){ uploading = false; attachBtn.disabled = false; attachBtn.textContent = "📎"; fileInput.value = ""; });
+  }
+  attachBtn.addEventListener("click", function(){ if (!uploading) fileInput.click(); });
+  fileInput.addEventListener("change", function(){ uploadFile(fileInput.files && fileInput.files[0]); });
+  /* 데스크톱: 스크린샷 붙여넣기도 같은 업로드로 */
+  inputEl.addEventListener("paste", function(e){
+    var files = e.clipboardData && e.clipboardData.files;
+    if (files && files.length && /^(image|video)\//i.test(files[0].type||"")){ e.preventDefault(); uploadFile(files[0]); }
+  });
   inputEl.addEventListener("input",function(){ autoGrow(); updateSend(); });
   inputEl.addEventListener("keydown",function(e){
     if (e.key==="Escape" && replyTo){ setReply(null); return; }
@@ -805,8 +945,12 @@
 
   function send(){
     var text = inputEl.value.trim();
-    if (!text || sending) return;
+    if ((!text && !pendingMedia) || sending) return;
+    if (uploading){ showNotice("파일을 올리는 중이에요. 잠시만 기다려 주세요."); return; }
     var name = nameSel.value;
+    var body = {name:name, text:text};
+    if (replyTo) body.reply_to = replyTo;
+    if (pendingMedia){ body.media_url = pendingMedia.url; body.media_type = pendingMedia.media_type; body.media_name = pendingMedia.media_name; }
     sending=true;
     sendBtn.disabled=true;
     sendBtn.textContent="…";
@@ -815,11 +959,12 @@
     api("/messages",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(replyTo ? {name:name,text:text,reply_to:replyTo} : {name:name,text:text})
+      body:JSON.stringify(body)
     })
       .then(function(data){
         inputEl.value="";
         setReply(null);
+        dropPreview(); pendingMedia = null; fileInput.value = ""; renderAttachPreview();
         autoGrow(); updateSend();
         /* 진행 중이던 폴링이 끝난 뒤 한 번 더 받아서 방금 보낸 메시지까지 반영 */
         return poll().then(poll).then(function(){

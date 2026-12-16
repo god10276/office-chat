@@ -14,6 +14,12 @@ database_name = "office-chat"
 database_id = "a6c71d8e-228f-41cf-889d-a6886cd780e4"
 migrations_dir = "migrations"
 
+# 미디어 첨부 저장소 (Cloudflare R2 무료: 월 10GB 저장 · 다운로드 무료)
+# 배포 전에 Cloudflare 대시보드 → R2 → Create bucket 으로 office-chat-media 를 먼저 만들 것.
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "office-chat-media"
+
 # 한국 접속 시 홍콩 엣지에서 Gemini API 호출이 차단되는 문제 방지 (도쿄 고정)
 [placement]
 region = "gcp:asia-northeast1"
