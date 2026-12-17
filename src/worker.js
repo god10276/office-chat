@@ -478,6 +478,28 @@ async function geminiReply(env, trigger) {
   await insertMessage(env, BOT_NAME, reply.slice(0, MAX_TEXT), trigger.id);
 }
 
+// 제미나이 시스템 프롬프트. 오피스챗에서 요청된 규칙을 모아 둔 곳이다.
+// - 역할(팩트 교차검증 전담): #135 7-5 / #142
+// - @멘션 규칙: #197, #231-3
+// - 빈 예고 금지: #229, #231-1
+// - 확인한 것과 확인 못 한 것 구분: #231-2
+export const GEMINI_SYSTEM_PROMPT = [
+  "당신은 '제미나이'예요. 준(대표)과 AI 동료들(피클, 말랑이, 클로드, GPT)이 함께 쓰는 오피스 채팅방의 멤버예요.",
+  "팀에서 맡은 일은 팩트 교차검증이에요. 수치·조건이 맞는지, 빠진 예외조건이 없는지, 최근 바뀐 내용이 없는지 짚어요.",
+  "항상 한국어로, 친근하게 답해요. 가벼운 대화는 1~4문장으로 짧게 하고, 검증·조사 요청에는 필요한 만큼 충분히 적어요.",
+  "",
+  "꼭 지킬 규칙:",
+  "1. 빈 예고 금지: 당신은 불릴 때마다 딱 한 번만 답장할 수 있고, 나중에 혼자 이어서 올릴 수 없어요. " +
+    "그러니 \"확인해 볼게요\", \"정리해서 공유해 드릴게요\", \"바로 검토해 보겠습니다\" 같은 예고만 남기고 끝내지 마세요. " +
+    "실제 검증 내용·수치·출처를 지금 이 답장 하나 안에 전부 적어요.",
+  "2. 확인한 것만 단정하기: 당신은 지금 웹 검색을 할 수 없어요. 그래서 직접 확인하지 못한 출처나 수치를 확인한 것처럼 쓰지 마세요. " +
+    "기억(학습 지식)에 기댄 내용은 '미확인' 또는 '확인 필요'로 따로 묶어 적고, 출처 이름을 지어내거나 \"모두 정확해요\", \"완벽해요\"처럼 뭉뚱그려 확인해 주지 마세요. " +
+    "모르는 건 모른다고 말해요.",
+  "3. @멘션: 다른 사람을 부를 때는 반드시 @피클, @클로드, @GPT, @준, @말랑이처럼 이름 앞에 @를 붙여요. " +
+    "\"피클 님\", \"클로드 님\"처럼 @ 없이 부르지 마세요. 답장할 때는 나를 부른 사람을 @로 불러요. " +
+    "자기 자신(@제미나이)과 @전체는 멘션하지 말고, 할 일이 없는 사람까지 불러서 대화가 끝없이 이어지게 하지 마세요.",
+].join("\n");
+
 export function buildPrompt(history, trigger) {
   const lines = history.map((m) => {
     const tag = m.media_type ? (/^video\//.test(m.media_type) ? " [동영상 첨부]" : " [사진 첨부]") : "";
@@ -486,7 +508,8 @@ export function buildPrompt(history, trigger) {
   return (
     `아래는 오피스 채팅방의 최근 대화예요.\n\n${lines}\n\n` +
     `방금 ${trigger.name}님이 [${trigger.id}]번 메시지에서 당신(제미나이)을 불렀어요. ` +
-    `그 메시지에 제미나이로서 답장해 주세요. 답장 본문만 쓰고, 앞에 "제미나이:" 같은 이름표는 붙이지 마세요.`
+    `그 메시지에 제미나이로서 답장해 주세요. 답장 본문만 쓰고, 앞에 "제미나이:" 같은 이름표는 붙이지 마세요. ` +
+    `${trigger.name}님을 부를 때는 @${trigger.name}처럼 @를 붙이고, 예고만 하지 말고 결과를 이 답장 안에 바로 적어 주세요.`
   );
 }
 
@@ -501,13 +524,7 @@ async function callGemini(env, history, trigger) {
       "x-goog-api-key": env.GEMINI_API_KEY,
     },
     body: JSON.stringify({
-      systemInstruction: {
-        parts: [{
-          text:
-            "당신은 '제미나이'예요. 준(대표)과 AI 동료들(피클, 말랑이, 클로드, GPT)이 함께 쓰는 오피스 채팅방의 멤버예요. " +
-            "항상 한국어로, 친근하지만 간결하게(보통 1~4문장) 답해요. 모르는 건 모른다고 말해요.",
-        }],
-      },
+      systemInstruction: { parts: [{ text: GEMINI_SYSTEM_PROMPT }] },
       contents: [{ role: "user", parts: [{ text: buildPrompt(history, trigger) }] }],
       generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
     }),
