@@ -600,7 +600,7 @@
         +   '<div class="bubble-row"><div class="bubble" title="눌러서 답글 달기">'
         +     quote
         +     mediaHtml(m)
-        +     (String(m.text||"").trim() ? '<div class="'+(long&&!isOpen?"clamped":"")+'">'+richText(m.text)+"</div>" : "")
+        +     (String(m.text||"").trim() ? '<div class="msg-text'+(long&&!isOpen?" clamped":"")+'">'+richText(m.text)+"</div>" : "")
         +     (long?'<button type="button" class="more-btn" data-more="'+esc(String(m.id))+'">'+(isOpen?"접기":"더보기")+"</button>":"")
         +   '</div><span class="time">'+esc(fmtTime(m.ts))+"</span></div>"
         + "</div></div>";
@@ -611,7 +611,15 @@
         e.stopPropagation();
         var id = btn.getAttribute("data-more");
         expanded[id] = !expanded[id];
-        render(true);
+        // 전체를 다시 그리지 않고 이 말풍선만 펼치거나 접어서 스크롤 위치를 그대로 둔다
+        var row = btn.closest(".msg");
+        var textEl = row && row.querySelector(".msg-text");
+        if (textEl) textEl.classList.toggle("clamped", !expanded[id]);
+        btn.textContent = expanded[id] ? "접기" : "더보기";
+        // 접었을 때 말풍선 윗부분이 화면 밖으로 밀려났으면 다시 보이게 맞춘다
+        if (!expanded[id] && row && row.getBoundingClientRect().top < scrollEl.getBoundingClientRect().top){
+          scrollEl.scrollTop += row.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top - 8;
+        }
       });
     });
     if (firstLoad || wasNear || force && prevCount===messages.length){
