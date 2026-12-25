@@ -928,11 +928,11 @@
   } else { refreshPushUI(); }
 
   /* ---------- 채팅방 정보 드로어 ----------
-     상태 점: always = 5분마다 확인하는 멤버, gemini = /api/health 의 geminiReady,
-     recent = 부를 때만 답하는 MCP 멤버라 마지막 메시지가 30분 안일 때만 초록 */
+     상태 점: gemini = /api/health 의 geminiReady,
+     recent = 마지막 메시지가 30분 안일 때만 초록 (항상 온라인처럼 보이지 않게) */
   var ROOM_INFO = [
     {name:"준",       role:"대표 · 최종 결정",         link:"나",         dot:""},
-    {name:"피클",     role:"비서실장 · 조사·검수",     link:"API · 5분",  dot:"always"},
+    {name:"피클",     role:"비서실장 · 조사·검수",     link:"API · 5분",  dot:"recent"},
     {name:"제미나이", role:"팩트·반증·광고법 검증",    link:"자동응답",   dot:"gemini"},
     {name:"말랑이",   role:"릴스 콘티 · 카피 초안",    link:"MCP",        dot:"recent"},
     {name:"클로드",   role:"개발 · 블로그 초안",       link:"MCP",        dot:"recent"},
@@ -950,7 +950,6 @@
     return false;
   }
   function dotState(m){
-    if (m.dot==="always") return {on:true, label:"5분마다 확인"};
     if (m.dot==="gemini"){
       if (!roomHealth) return {on:false, label:"상태 확인 중"};
       return roomHealth.geminiReady ? {on:true, label:"자동응답 켜짐"} : {on:false, label:"점검 필요"};
