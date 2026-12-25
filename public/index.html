@@ -242,8 +242,49 @@
   .lightbox[hidden]{display:none}
   .lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:12px}
 
+  /* ---------- 채팅방 정보 드로어 (오른쪽 슬라이드) ---------- */
+  .info-btn{display:inline-flex;align-items:center;gap:5px}
+  .info-btn svg{display:block;color:var(--purple)}
+  .drawer-wrap{position:fixed;inset:0;z-index:40;overflow:hidden;visibility:hidden;transition:visibility 0s .25s}
+  .drawer-wrap.open{visibility:visible;transition-delay:0s}
+  .drawer-dim{position:absolute;inset:0;background:rgba(24,20,48,.38);opacity:0;transition:opacity .25s}
+  .drawer-wrap.open .drawer-dim{opacity:1}
+  .drawer{
+    position:absolute;top:0;right:0;bottom:0;width:82%;max-width:360px;display:flex;flex-direction:column;
+    background:#FFFFFF;box-shadow:-10px 0 30px rgba(76,29,149,.14);transform:translateX(100%);transition:transform .25s ease;
+    padding-top:env(safe-area-inset-top,0px);padding-right:env(safe-area-inset-right,0px);
+  }
+  .drawer-wrap.open .drawer{transform:none}
+  @media (prefers-reduced-motion: reduce){.drawer-wrap,.drawer-dim,.drawer{transition:none}}
+  .drawer-head{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:16px 12px 14px 18px;border-bottom:1px solid #ECE9F8}
+  .drawer-head h2{margin:0;font-size:18px;font-weight:800;letter-spacing:-.02em;line-height:1.3}
+  .drawer-head p{margin:2px 0 0;font-size:13px;color:var(--muted)}
+  .drawer-head p b{color:#7C3AED}
+  .drawer-close{margin-left:auto;flex:0 0 auto;width:44px;height:44px;border:0;border-radius:50%;background:#F5F3FF;color:#7C3AED;font-size:16px;font-weight:700}
+  .member-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;list-style:none;margin:0;padding:6px 18px}
+  .member{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #ECE9F8}
+  .member:last-child{border-bottom:0}
+  .member-av{position:relative;flex:0 0 auto}
+  .member-av .av{width:40px;height:40px}
+  .member-dot{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;border:2px solid #fff;background:#D4D4D8}
+  .member-dot.on{background:var(--ok)}
+  .member-txt{flex:1 1 auto;min-width:0}
+  .member-txt b{display:block;font-size:15px;font-weight:700;line-height:1.35}
+  .member-txt span{display:block;font-size:12px;color:var(--muted);line-height:1.4;word-break:keep-all}
+  .member-badge{flex:0 0 auto;padding:4px 10px;border-radius:999px;background:#F5F3FF;color:#7C3AED;font-size:11.5px;font-weight:700;white-space:nowrap}
+  .drawer-foot{flex:0 0 auto;padding:10px 14px calc(14px + env(safe-area-inset-bottom,0px));border-top:1px solid #ECE9F8}
+  .ai-bar{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px;background:#F8F7FC}
+  .ai-ico{flex:0 0 auto;width:36px;height:36px;border-radius:12px;background:#F5F3FF;display:grid;place-items:center;font-size:18px}
+  .ai-bar b{display:block;font-size:14px}
+  .ai-bar .sum{display:block;font-size:12.5px;font-weight:600;color:#52525B;margin-top:1px}
+  .ai-bar .media{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+  .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
   @media (max-width:560px){
-    h1{font-size:17px}
+    h1{font-size:17px;white-space:nowrap}
+    /* 버튼이 4개까지 늘어나도 제목이 세로로 접히지 않게: 라벨을 줄이고, 그래도 넘치면 다음 줄로 */
+    .title-row{flex-wrap:wrap;row-gap:6px}
+    .head-actions .long{display:none}
     .badge{display:none}
     .ghost-btn{padding:0 10px;font-size:12.5px}
     .msg-body{max-width:84%}
@@ -266,8 +307,11 @@
       </div>
       <div class="head-actions">
         <button class="ghost-btn" id="pushToggle" type="button" aria-expanded="false" aria-controls="pushPanel">🔔 알림</button>
-        <button class="ghost-btn" id="copyBtn" type="button" title="최근 대화 10개를 말랑이·GPT·클로드 창에 붙여넣기 좋게 복사">📋 대화 복사</button>
+        <button class="ghost-btn" id="copyBtn" type="button" title="최근 대화 10개를 말랑이·GPT·클로드 창에 붙여넣기 좋게 복사">📋 <span class="long">대화 </span>복사</button>
         <button class="ghost-btn" id="codeToggle" type="button" aria-expanded="false" hidden>⚙️ 코드</button>
+        <button class="ghost-btn info-btn" id="infoBtn" type="button" aria-haspopup="dialog" aria-controls="infoDrawer" aria-label="채팅방 정보, 참여자 6명" title="채팅방 정보">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5.5M12 7.5v.01"/></svg>6
+        </button>
       </div>
     </div>
     <div class="people" id="people"></div>
@@ -324,6 +368,30 @@
     </div>
     <p class="hint">말풍선을 누르면 답글 · Enter로 전송 · Shift+Enter로 줄바꿈 · 📎로 사진·동영상 첨부(최대 20MB) · @제미나이 또는 @전체를 부르면 제미나이가 바로 답해요</p>
   </footer>
+</div>
+
+<div class="drawer-wrap" id="infoDrawer">
+  <div class="drawer-dim" id="infoDim"></div>
+  <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="infoTitle">
+    <div class="drawer-head">
+      <div>
+        <h2 id="infoTitle">채팅방 정보</h2>
+        <p>참여자 <b id="infoCount">6</b></p>
+      </div>
+      <button class="drawer-close" id="infoClose" type="button" aria-label="채팅방 정보 닫기">✕</button>
+    </div>
+    <ul class="member-list" id="infoMembers"></ul>
+    <div class="drawer-foot">
+      <div class="ai-bar">
+        <span class="ai-ico" aria-hidden="true">🤖</span>
+        <div>
+          <b>AI 동료</b>
+          <span class="sum" id="infoSummary">상태 확인 중</span>
+          <span class="media" id="infoMedia" hidden>첨부 가능 (최대 20MB)</span>
+        </div>
+      </div>
+    </div>
+  </aside>
 </div>
 
 <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="이미지 크게 보기">
@@ -858,6 +926,78 @@
   if ("serviceWorker" in navigator){
     navigator.serviceWorker.register("/sw.js").then(function(reg){ swReg = reg; refreshPushUI(); }).catch(function(){});
   } else { refreshPushUI(); }
+
+  /* ---------- 채팅방 정보 드로어 ----------
+     상태 점: always = 5분마다 확인하는 멤버, gemini = /api/health 의 geminiReady,
+     recent = 부를 때만 답하는 MCP 멤버라 마지막 메시지가 30분 안일 때만 초록 */
+  var ROOM_INFO = [
+    {name:"준",       role:"대표 · 최종 결정",         link:"나",         dot:""},
+    {name:"피클",     role:"비서실장 · 조사·검수",     link:"API · 5분",  dot:"always"},
+    {name:"제미나이", role:"팩트·반증·광고법 검증",    link:"자동응답",   dot:"gemini"},
+    {name:"말랑이",   role:"릴스 콘티 · 카피 초안",    link:"MCP",        dot:"recent"},
+    {name:"클로드",   role:"개발 · 블로그 초안",       link:"MCP",        dot:"recent"},
+    {name:"GPT",      role:"이미지 · 릴스 최종 검수",  link:"MCP",        dot:"recent"}
+  ];
+  var ACTIVE_S = 30*60;
+  var infoWrap=$("infoDrawer"), infoBtn=$("infoBtn"), appEl=document.querySelector(".app");
+  var roomHealth = null;   /* /api/health 응답. 아직 못 받았으면 null */
+  var infoTimer = null;
+
+  function activeRecently(name){
+    for (var i=messages.length-1;i>=0;i--){
+      if (messages[i].name===name) return Date.now()/1000 - messages[i].ts <= ACTIVE_S;
+    }
+    return false;
+  }
+  function dotState(m){
+    if (m.dot==="always") return {on:true, label:"5분마다 확인"};
+    if (m.dot==="gemini"){
+      if (!roomHealth) return {on:false, label:"상태 확인 중"};
+      return roomHealth.geminiReady ? {on:true, label:"자동응답 켜짐"} : {on:false, label:"점검 필요"};
+    }
+    return activeRecently(m.name) ? {on:true, label:"30분 안에 활동"} : {on:false, label:"최근 30분 활동 없음"};
+  }
+  $("infoCount").textContent = ROOM_INFO.length;
+  $("infoMembers").innerHTML = ROOM_INFO.map(function(m){
+    return '<li class="member"><span class="member-av">'+avHtml(personOf(m.name),"",true)
+      + (m.dot ? '<span class="member-dot" data-dot="'+esc(m.name)+'"></span>' : "")
+      + '</span><div class="member-txt"><b>'+esc(m.name)+"</b><span>"+esc(m.role)+"</span></div>"
+      + '<span class="member-badge">'+esc(m.link)+"</span>"
+      + (m.dot ? '<span class="sr-only" data-dot-label="'+esc(m.name)+'"></span>' : "") + "</li>";
+  }).join("");
+  function renderInfo(){
+    ROOM_INFO.forEach(function(m){
+      if (!m.dot) return;
+      var st = dotState(m);
+      var dot = infoWrap.querySelector('[data-dot="'+m.name+'"]');
+      dot.classList.toggle("on", st.on);
+      dot.title = st.label;
+      infoWrap.querySelector('[data-dot-label="'+m.name+'"]').textContent = st.label;
+    });
+    $("infoSummary").textContent = !roomHealth ? "상태 확인 중"
+      : roomHealth.geminiReady ? "자동응답 1명 · 수시 연동 4명" : "자동응답 0명 · 점검 필요";
+    $("infoMedia").hidden = !(roomHealth && roomHealth.mediaReady);
+  }
+  function openInfo(){
+    renderInfo();
+    infoWrap.classList.add("open");
+    appEl.inert = true;
+    $("infoClose").focus();
+    api("/health").then(function(h){ roomHealth = h; }, function(){ roomHealth = null; }).then(renderInfo);
+    clearInterval(infoTimer);
+    infoTimer = setInterval(renderInfo, 5000);
+  }
+  function closeInfo(){
+    if (!infoWrap.classList.contains("open")) return;
+    infoWrap.classList.remove("open");
+    appEl.inert = false;
+    clearInterval(infoTimer);
+    infoBtn.focus();
+  }
+  infoBtn.addEventListener("click", openInfo);
+  $("infoClose").addEventListener("click", closeInfo);
+  $("infoDim").addEventListener("click", closeInfo);
+  document.addEventListener("keydown",function(e){ if (e.key==="Escape") closeInfo(); });
 
   /* 대화 복사: 최근 10개 + 멘션 지시 포맷 (말랑이·GPT·클로드 창에 붙여넣기용) */
   $("copyBtn").addEventListener("click",function(){
