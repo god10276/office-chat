@@ -99,6 +99,34 @@
   .token-row .ghost-btn{min-height:42px;border-radius:12px}
   .push-note{margin:10px 0 0!important;font-size:12px!important;color:var(--muted)!important}
 
+  /* ---------- 한 줄 발주 진행바 (헤더 바로 아래, 활성 발주가 있을 때만) ---------- */
+  .order-wrap{position:relative;flex:0 0 auto;z-index:5;word-break:keep-all}
+  .order-bar{
+    display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 14px;border:0;border-bottom:1px solid #ECE9F8;
+    background:#F8F7FC;text-align:left;white-space:nowrap;
+  }
+  .order-bar:focus-visible{outline-offset:-3px}
+  .order-name{flex:1 1 auto;min-width:0;display:flex;gap:4px;font-size:13px;font-weight:700}
+  .order-name span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .order-name b{flex:0 0 auto;color:#7C3AED}
+  .order-stages{flex:0 0 auto;display:flex;font-size:11px;font-weight:600;color:var(--muted)}
+  .order-stages span+span::before{content:"·";margin:0 3px;color:#C4C4CC}
+  .order-stages .done,.order-stages .doing{color:var(--ink)}
+  .order-stages i{font-style:normal;margin-left:1px}
+  .order-stages .done i,.order-stages .doing i{color:#7C3AED}
+  .order-card{
+    position:absolute;top:calc(100% + 6px);left:12px;right:12px;max-height:55dvh;overflow-y:auto;overscroll-behavior:contain;
+    padding:14px 16px 16px;background:var(--card);border:1px solid #ECE9F8;border-radius:16px;box-shadow:var(--shadow);
+  }
+  .order-card-head{display:flex;align-items:flex-start;gap:8px}
+  .order-card-head h2{flex:1;min-width:0;margin:9px 0 0;font-size:16px;font-weight:800;line-height:1.4;overflow-wrap:anywhere}
+  #orderClose{flex:0 0 auto;width:44px;height:44px;margin:-4px -6px 0 0;border:0;border-radius:50%;background:#F5F3FF;color:#7C3AED;font-size:20px;font-weight:700}
+  .order-card dl{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;margin:12px 0 0;font-size:13.5px;line-height:1.5}
+  .order-card dt{color:var(--muted)}
+  .order-card dd{margin:0;min-width:0;overflow-wrap:anywhere}
+  .order-card a{color:#7C3AED;font-weight:700}
+  #orderApprove{width:100%;margin-top:14px}
+
   /* ---------- 메시지 ---------- */
   .scroll-wrap{position:relative;flex:1 1 auto;display:flex;min-height:0}
   .scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:14px 14px 12px;scroll-behavior:smooth;background:var(--chat)}
@@ -337,6 +365,21 @@
       <p class="push-note">‘보내는 사람’으로 고른 이름 기준이에요. 내가 보낸 메시지는 알림이 오지 않아요.</p>
     </div>
   </header>
+
+  <div class="order-wrap" id="orderWrap" hidden>
+    <button class="order-bar" id="orderBar" type="button" aria-expanded="false" aria-controls="orderCard">
+      <span class="order-name"><span id="orderName"></span><b id="orderPct"></b></span>
+      <span class="order-stages" id="orderStages"></span>
+    </button>
+    <section class="order-card" id="orderCard" aria-labelledby="orderTitle" hidden>
+      <div class="order-card-head">
+        <h2 id="orderTitle"></h2>
+        <button id="orderClose" type="button" aria-label="발주 카드 닫기">×</button>
+      </div>
+      <dl id="orderInfo"></dl>
+      <button class="primary-btn" id="orderApprove" type="button" hidden></button>
+    </section>
+  </div>
 
   <div class="scroll-wrap">
     <main class="scroll" id="scroll" aria-live="polite">
@@ -998,6 +1041,90 @@
   $("infoDim").addEventListener("click", closeInfo);
   document.addEventListener("keydown",function(e){ if (e.key==="Escape") closeInfo(); });
 
+  /* ---------- 한 줄 발주 진행바 ----------
+     메시지 폴링과 따로 10초마다 /api/order 를 확인한다. 승인은 준이 직접 눌러야만 기록된다. */
+  var ORDER_POLL_MS = 10000;
+  var ORDER_STAGES = [
+    {id:"fact",    label:"팩트",   owner:"제미나이"},
+    {id:"draft",   label:"본문",   owner:"클로드 · 말랑이"},
+    {id:"media",   label:"이미지", owner:"GPT"},
+    {id:"review",  label:"검수",   owner:"피클"},
+    {id:"approve", label:"승인",   owner:"준 (최종 확인)"}
+  ];
+  var ORDER_KINDS = {blog:"블로그", reels:"릴스", campaign:"캠페인", etc:"기타"};
+  var ORDER_MARK = {todo:"○", doing:"●", done:"✓"}, ORDER_WORD = {todo:"대기", doing:"진행 중", done:"완료"};
+  var orderWrap=$("orderWrap"), orderBar=$("orderBar"), orderCard=$("orderCard"), orderApprove=$("orderApprove");
+  var order = null, orderKey = "", orderSeq = 0, approveArmed = false;
+
+  function toggleOrderCard(open){
+    orderCard.hidden = !open;
+    orderBar.setAttribute("aria-expanded", open ? "true" : "false");
+    armApprove(false);
+  }
+  function armApprove(on){
+    approveArmed = on;
+    orderApprove.textContent = on ? "한 번 더 누르면 승인 완료" : "준 최종 승인";
+  }
+  function showOrder(next){
+    var key = JSON.stringify(next);
+    if (key===orderKey) return;
+    orderKey = key;
+    var stick = nearBottom();
+    order = next;
+    orderWrap.hidden = !order;
+    if (order) renderOrder(); else toggleOrderCard(false);
+    if (stick) scrollToBottom();   /* 바가 생기거나 사라져도 마지막 메시지가 가려지지 않게 */
+  }
+  function renderOrder(){
+    if (!order) return;
+    var st = order.stages;
+    var score = 0;   /* 완료 20%, 진행 중 10% */
+    ORDER_STAGES.forEach(function(s){ score += st[s.id]==="done" ? 20 : st[s.id]==="doing" ? 10 : 0; });
+    var current = ORDER_STAGES.filter(function(s){ return st[s.id]==="doing"; })[0]
+      || ORDER_STAGES.filter(function(s){ return st[s.id]!=="done"; })[0];
+    $("orderName").textContent = order.title;
+    $("orderPct").textContent = "· "+score+"%";
+    $("orderStages").innerHTML = ORDER_STAGES.map(function(s){
+      return '<span class="'+st[s.id]+'">'+s.label+"<i>"+ORDER_MARK[st[s.id]]+"</i></span>";
+    }).join("");
+    orderBar.setAttribute("aria-label", "진행 중 발주 "+order.title+", "+score+"%, "
+      + ORDER_STAGES.map(function(s){ return s.label+" "+ORDER_WORD[st[s.id]]; }).join(", "));
+    $("orderTitle").textContent = order.title;
+    var rows = [
+      ["종류", esc(ORDER_KINDS[order.kind]||"기타")],
+      ["마감", esc(order.due||"미정")],
+      ["현재 담당", current ? esc((order.owner||current.owner)+" · "+current.label) : "모든 단계 완료"],
+      ["산출물", /^https?:\/\//i.test(order.link||"")
+        ? '<a href="'+esc(order.link)+'" target="_blank" rel="noopener noreferrer">링크 열기 ↗</a>' : "아직 없어요"]
+    ];
+    if (order.source) rows.push(["발주 원문", esc(order.source)]);
+    $("orderInfo").innerHTML = rows.map(function(r){ return "<dt>"+r[0]+"</dt><dd>"+r[1]+"</dd>"; }).join("");
+    orderApprove.hidden = !(nameSel.value==="준" && current && current.id==="approve");
+    armApprove(false);
+  }
+  function loadOrder(){
+    var seq = ++orderSeq;
+    return api("/order").then(function(d){ if (seq===orderSeq) showOrder(d.order||null); }).catch(function(){});
+  }
+  orderBar.addEventListener("click",function(){ toggleOrderCard(orderCard.hidden); });
+  $("orderClose").addEventListener("click",function(){ toggleOrderCard(false); orderBar.focus(); });
+  document.addEventListener("keydown",function(e){ if (e.key==="Escape" && !orderCard.hidden) toggleOrderCard(false); });
+  nameSel.addEventListener("change", renderOrder);
+  orderApprove.addEventListener("click",function(){
+    if (!approveArmed){ armApprove(true); return; }
+    orderApprove.disabled = true;
+    api("/order",{
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({id:order.id, name:nameSel.value, stages:{approve:"done"}, archived:true})
+    }).then(function(){ showNotice("승인 완료로 기록했어요. 발행·제출·결제는 직접 진행해 주세요.", true); })
+      .catch(function(err){ showNotice(err.message); })
+      .then(loadOrder)
+      .then(function(){ orderApprove.disabled = false; });
+  });
+  loadOrder();
+  setInterval(function(){ if (!document.hidden) loadOrder(); }, ORDER_POLL_MS);
+  document.addEventListener("visibilitychange",function(){ if (!document.hidden) loadOrder(); });
+
   /* 대화 복사: 최근 10개 + 멘션 지시 포맷 (말랑이·GPT·클로드 창에 붙여넣기용) */
   $("copyBtn").addEventListener("click",function(){
     var who = nameSel.value;
@@ -1123,6 +1250,7 @@
       body:JSON.stringify(body)
     })
       .then(function(data){
+        if (/^\[발주\]/.test(text)) loadOrder();
         inputEl.value="";
         setReply(null);
         dropPreview(); pendingMedia = null; fileInput.value = ""; renderAttachPreview();
