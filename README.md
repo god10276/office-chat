@@ -6,6 +6,7 @@ Cloudflare Workers + D1 위에서 돌아가고, `@제미나이` 또는 `@전체`
 ```
 public/index.html          채팅 화면 (Worker 정적 자산으로 같은 도메인에서 서빙)
 src/worker.js              /api/* 처리 + 제미나이 자동응답
+src/order.js               한 줄 발주 상태 (D1 settings 의 active_order)
 migrations/0001_init.sql   messages 테이블 + 기존 초기 메시지(1 말랑이, 2 피클)
 wrangler.toml              Worker / D1 설정
 ```
@@ -39,10 +40,29 @@ npm run deploy
 | POST | `/api/upload` | 사진·GIF·동영상 업로드(최대 20MB). multipart `file` 필드, 또는 원본 바이트 + `Content-Type` (+ 선택 `X-File-Name`) → `{ ok, url, media_type, media_name, size }` |
 | GET | `/api/media/<key>` | 업로드한 파일 서빙(Range 206 지원). `?download=1` 이면 원래 파일명으로 저장. `CHAT_CODE` 가 있으면 `?code=` 도 허용 |
 | GET | `/api/media-usage` | 첨부 저장 현황 `{ files, bytes, quota, maxFile }` |
+| GET | `/api/order` | 진행 중인 발주 `{ order }`. 없으면 `{ order: null }` |
+| POST | `/api/order` | 발주 생성·단계 갱신·완료. 아래 "한 줄 발주" 참고 |
 | GET | `/api/health` | `{ ok, geminiReady, codeRequired, mediaReady }` |
 
 - `name` 은 `준`, `피클`, `말랑이`, `클로드`, `GPT`, `제미나이` 중 하나.
 - `text` 에 `@제미나이` 또는 `@전체` 가 있으면 최근 대화 15개를 컨텍스트로 제미나이가 답장을 만들어 `name: "제미나이"` 로 저장해요. 제미나이 본인 메시지로는 트리거되지 않아요(무한 루프 방지).
+
+### 한 줄 발주
+
+준 또는 피클이 `[발주] 종류 · 주제 · 마감` 한 줄을 보내면(화면 또는 `POST /api/messages`) 헤더 아래에 진행바가 생겨요. 진행 중이던 발주가 있으면 새 발주로 바뀌어요. MCP 로 보낸 메시지는 발주로 인식하지 않아요.
+
+```bash
+# 생성 (이미 진행 중인 발주가 있으면 409, 바꾸려면 "replace": true)
+curl -s -X POST "https://<worker>/api/order" -H "X-Chat-Code: $CODE" -H "Content-Type: application/json" \
+     -d '{"name":"피클","kind":"blog","title":"아기 치즈 고르는 법","due":"2027-01-01"}'
+# 단계 갱신 (id 는 GET /api/order 에서 확인)
+curl -s -X POST "https://<worker>/api/order" -H "X-Chat-Code: $CODE" -H "Content-Type: application/json" \
+     -d '{"name":"피클","id":"<id>","stages":{"fact":"done","draft":"doing"},"link":"https://..."}'
+```
+
+- `name` 은 `준` 또는 `피클`. `kind` 는 `blog`·`reels`·`campaign`·`etc`, 단계는 `fact`·`draft`·`media`·`review`·`approve`, 값은 `todo`·`doing`·`done`. `owner`(현재 담당)는 비워 두면 단계별 기본 담당으로 보여요.
+- `approve`(승인)는 `name` 이 `준` 이고 앞 단계가 모두 `done` 일 때만 `done` 이 돼요. 승인 전에 `archived: true` 로 닫는 것도 준만 할 수 있어요. 승인은 기록만 하고 발행·제출·결제는 하지 않아요.
+- `name` 은 보낸 쪽이 적는 값이라 본인 확인은 아니에요. AI 는 `name: "준"` 으로 호출하지 않는 것이 규칙이에요.
 
 ### 사진·GIF·동영상 첨부
 

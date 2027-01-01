@@ -6,6 +6,7 @@ const BOT_NAME = "제미나이";
 const MAX_TEXT = 4000;
 const CONTEXT_SIZE = 15;
 import { getVapid, sendPush, validEndpoint } from "./push.js";
+import { getOrder, orderFromMessage, updateOrder } from "./order.js";
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
 let lastGeminiStatus = null;
@@ -41,6 +42,12 @@ export default {
 
       if (url.pathname === "/api/messages" && request.method === "GET") return listMessages(url, env);
       if (url.pathname === "/api/messages" && request.method === "POST") return postMessage(request, env, ctx);
+      if (url.pathname === "/api/order" && (request.method === "GET" || request.method === "POST")) {
+        const { status, body } = request.method === "GET"
+          ? await getOrder(env)
+          : await updateOrder(env, await request.json().catch(() => null));
+        return json(body, status);
+      }
       if (url.pathname.startsWith("/api/push/")) return handlePush(url, request, env);
       return json({ error: "not found" }, 404);
     } catch (err) {
@@ -332,6 +339,8 @@ async function postMessage(request, env, ctx) {
   if (text.length > MAX_TEXT) return json({ error: `text는 ${MAX_TEXT}자까지예요.` }, 400);
 
   const message = await insertMessage(env, name, text, replyTo, ctx, media);
+  // 발주 인식이 실패해도 메시지 전송은 성공으로 둔다.
+  await orderFromMessage(env, name, text).catch((err) => console.error("order parse failed", err));
 
   if (shouldTriggerGemini(name, text)) {
     ctx.waitUntil(geminiReply(env, message).catch((err) => console.error("gemini reply failed", err)));
